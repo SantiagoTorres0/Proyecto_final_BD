@@ -4,14 +4,20 @@
 -- En caso de empates y por practicidad, se ordena alfabeticamente por el titulo 
 
 SET search_path TO biblioteca;
-SELECT 
-       l.codigo,
+SELECT l.codigo,
        l.titulo,
-       l.autor,
+       a.autores,
        COUNT(*) AS total_prestamos
-FROM libro l
-JOIN prestamo p ON p.codigo_libro = l.codigo
-GROUP BY l.codigo, l.titulo, l.autor
+FROM prestamo p
+JOIN unidad u ON u.codigo_unit = p.codigo
+JOIN libro  l ON l.codigo = u.codigo_libro
+LEFT JOIN LATERAL (
+    SELECT string_agg(au.nombre, ', ' ORDER BY au.nombre) AS autores
+    FROM libro_autor la
+    JOIN autor au ON au.id_autor = la.id_autor
+    WHERE la.codigo_libro = l.codigo
+) a ON true
+GROUP BY l.codigo, l.titulo, a.autores
 ORDER BY total_prestamos DESC, l.titulo
 LIMIT 20;
 
@@ -47,16 +53,15 @@ AND p.fecha_prestamo + 14 < CURRENT_DATE;
 -- Se rehusan las condiciones de mora de la consulta de lectores morosos y se calculan los dias que un titulo lleva en mora junto con la informacion de contacto de la persona que tiene posesion del libro (o mejor dicho quien lo pidio prestado) 
 
 SET search_path TO biblioteca;
-SELECT 
-       l.nombre AS nombre_lector,
+SELECT l.nombre AS nombre_lector,
        l.correo,
-       l.telefono
-       ,b.titulo
-       , p.fecha_prestamo + 14 AS fecha_esperada
-       , CURRENT_DATE - (p.fecha_prestamo + 14) AS dias_de_mora
-FROM prestamo p
-JOIN libro b ON b.codigo = p.codigo_libro
-JOIN lector l ON l.documento = p.id_lector
-WHERE p.fecha_devolucion IS NULL
-  AND p.fecha_prestamo + 14 < CURRENT_DATE
-ORDER BY fecha_esperada;
+       l.telefono,
+       b.titulo,
+       m.codigo                     AS codigo_unit,
+       m.fecha_esperada_devolucion  AS fecha_esperada,
+       m.dias_mora                  AS dias_de_mora
+FROM v_prestamo_en_mora m
+JOIN lector l ON l.documento = m.id_lector
+JOIN unidad u ON u.codigo_unit = m.codigo
+JOIN libro  b ON b.codigo = u.codigo_libro
+ORDER BY m.fecha_esperada_devolucion;
