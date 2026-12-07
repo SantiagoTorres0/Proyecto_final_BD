@@ -4,20 +4,19 @@
 -- En caso de empates y por practicidad, se ordena alfabeticamente por el titulo 
 
 SET search_path TO biblioteca;
-SELECT 
-       l.codigo,
+SELECT l.codigo,
        l.titulo,
        a.autores,
        COUNT(*) AS total_prestamos
 FROM prestamo p
 JOIN unidad u ON u.codigo_unit = p.codigo
-JOIN libro l ON l.codigo = u.codigo_libro
+JOIN libro  l ON l.codigo = u.codigo_libro
 LEFT JOIN LATERAL (
-       SELECT string_agg(au.nombre, ', ' ORDER BY au.nombre) AS autores
-       FROM libros_autor la
-       JOIN autor au ON au.id_autor = la.id_autor
-       WHERE la.codigo_libro = l.codigo
-)
+    SELECT string_agg(au.nombre, ', ' ORDER BY au.nombre) AS autores
+    FROM libro_autor la
+    JOIN autor au ON au.id_autor = la.id_autor
+    WHERE la.codigo_libro = l.codigo
+) a ON true
 GROUP BY l.codigo, l.titulo, a.autores
 ORDER BY total_prestamos DESC, l.titulo
 LIMIT 20;

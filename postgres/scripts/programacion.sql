@@ -264,5 +264,3 @@ BEGIN
     RETURN GREATEST(CURRENT_DATE - v_fecha_esperada, 0);
 END;
 $$;
-
--- trigger pendiente? preguntar en monitoria
