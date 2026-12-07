@@ -65,7 +65,8 @@ CREATE TABLE cuenta_usuario (
   perfil           tipo_perfil NOT NULL,
   login_nombre     varchar     UNIQUE NOT NULL,
   login_contrasena varchar     NOT NULL,
-  creado_por       integer
+  creado_por       integer,
+  activo boolean NOT NULL true,
 );
 ALTER TABLE cuenta_usuario
   ADD CONSTRAINT cuenta_usuario_creado_por_fk
@@ -80,7 +81,8 @@ CREATE TABLE lector (
   id_cuenta integer UNIQUE NOT NULL,
   nombre    varchar NOT NULL,
   correo    varchar UNIQUE,
-  telefono  varchar NOT NULL
+  telefono  varchar NOT NULL,
+  activo boolean NOT NULL true,
 );
 ALTER TABLE lector ADD FOREIGN KEY (id_cuenta) REFERENCES cuenta_usuario (id_cuenta) DEFERRABLE INITIALLY IMMEDIATE;
 
@@ -119,10 +121,12 @@ CREATE TABLE libro (
   edicion      varchar    NOT NULL,
   id_genero    integer    NOT NULL,
   id_editorial integer    NOT NULL,
+  activo boolean NOT NULL true,
   CONSTRAINT libro_formato_isbn CHECK (isbn ~ '^[0-9]{13}$')
 );
 ALTER TABLE libro ADD FOREIGN KEY (id_genero)    REFERENCES genero (id_genero)       DEFERRABLE INITIALLY IMMEDIATE;
 ALTER TABLE libro ADD FOREIGN KEY (id_editorial) REFERENCES editorial (id_editorial) DEFERRABLE INITIALLY IMMEDIATE;
+
 
 -- Puente libro <-> autor (un libro puede tener varios autores; un autor varios libros)
 CREATE TABLE libro_autor (
@@ -172,7 +176,15 @@ ALTER TABLE prestamo ADD FOREIGN KEY (codigo)      REFERENCES unidad (codigo_uni
 -- Regla (Hito 4): una unidad solo puede tener un préstamo abierto (sin devolución)
 -- a la vez. No se declara aquí como índice único parcial; ver cabecera.
 -- Apoyo para las consultas de disponibilidad y mora:
-CREATE INDEX prestamo_abiertos_idx ON prestamo (codigo) WHERE fecha_devolucion IS NULL;
+
+CREATE UNIQUE INDEX prestamo_una_unidad_abierta
+    ON prestamo (codigo) WHERE fecha_devolucion IS NULL;
+
+-- otros indices 
+
+CREATE INDEX IF NOT EXISTS prestamo_id_lector_idx   ON biblioteca.prestamo (id_lector);
+CREATE INDEX IF NOT EXISTS prestamo_id_empleado_idx ON biblioteca.prestamo (id_empleado);
+CREATE INDEX IF NOT EXISTS libro_autor_id_autor_idx ON biblioteca.libro_autor (id_autor);
 
 -- -----------------------------------------------------------------------------
 -- Regla de negocio parametrizable: plazo de préstamo (definición §3.2: 14 días)
@@ -198,6 +210,18 @@ SELECT u.codigo_unit,
                      AND p.fecha_devolucion IS NULL
                      AND p.fecha_prestamo + plazo_prestamo_dias() < CURRENT_DATE) AS estado
 FROM unidad u;
+
+-- Vista del catalogo para los usuarios lectores
+
+SET search_path TO biblioteca;
+CREATE OR REPLACE VIEW v_catalogo AS
+SELECT l.codigo, l.isbn, l.titulo, l.edicion,
+       count(v.codigo_unit)                                 AS ejemplares,
+       count(v.codigo_unit) FILTER (WHERE v.disponibilidad) AS disponibles
+FROM libro l
+LEFT JOIN v_unidad v ON v.codigo_libro = l.codigo
+WHERE l.activo
+GROUP BY l.codigo, l.isbn, l.titulo, l.edicion;
 
 -- Préstamos abiertos vencidos (base del reporte de morosos y de las notificaciones)
 CREATE VIEW v_prestamo_en_mora AS

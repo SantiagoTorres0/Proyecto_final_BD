@@ -79,4 +79,4 @@ La definición exige al menos un procedimiento y un trigger con propósito real 
 | Procedimiento adicional (opcional) | `registrar_prestamo` | B3 |
 | Demo | Intentar un 4.º préstamo, un préstamo a un lector moroso y un préstamo de una unidad ya prestada; mostrar el error de cada uno y luego una devolución exitosa | — |
 
-El resto (A2, A3, A5, B6–B10) puede quedar para el Hito 5 o para después, según el tiempo del equipo; A2 y A3 son las más importantes para cerrar la integridad del modelo normalizado.
+A2 y A3 son las más importantes para cerrar la integridad del modelo normalizado.

@@ -232,3 +232,37 @@ EXECUTE FUNCTION validar_prestamo();
 
 COMMENT ON TRIGGER trg_validar_prestamo ON prestamo
   IS 'Hito 4: valida un préstamo antes de guardarlo (A1 unidad libre, B1 máx. 3 activos, B2 sin mora, B5 sin fechas futuras).';
+
+-- definicion del proyecto, procedimiento de devolucion/cierre de prestamo
+
+DROP PROCEDURE IF EXISTS registrar_devolucion(integer, integer);
+
+CREATE OR REPLACE FUNCTION registrar_devolucion(p_id_prestamo integer)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = biblioteca
+AS $$
+DECLARE
+    v_fecha_esperada date;
+BEGIN
+    SELECT fecha_prestamo + plazo_prestamo_dias()
+      INTO v_fecha_esperada
+      FROM prestamo
+     WHERE id_prestamo = p_id_prestamo
+       AND fecha_devolucion IS NULL
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'El préstamo % no existe o ya fue devuelto', p_id_prestamo
+            USING ERRCODE = 'BP005';
+    END IF;
+
+    UPDATE prestamo
+       SET fecha_devolucion = CURRENT_DATE
+     WHERE id_prestamo = p_id_prestamo;
+
+    RETURN GREATEST(CURRENT_DATE - v_fecha_esperada, 0);
+END;
+$$;
+
+-- trigger pendiente? preguntar en monitoria
