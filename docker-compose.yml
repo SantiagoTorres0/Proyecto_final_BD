@@ -8,12 +8,17 @@
 services:
   postgres:
     image: postgres:16
-    container_name: biblioteca_postgres
+    container_name: curso_postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-curso}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-curso}
       POSTGRES_DB: ${POSTGRES_DB:-curso}
+      # initdb exige que su directorio de datos esté realmente vacío; un
+      # punto de montaje (bind mount) casi nunca lo está del todo (aunque sea
+      # solo un .gitkeep), y eso hace fallar la inicialización. La imagen
+      # oficial recomienda apuntar PGDATA a un subdirectorio del punto de
+      # montaje, que Postgres crea él mismo ya genuinamente vacío.
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -35,7 +40,7 @@ services:
 
   pgadmin:
     image: dpage/pgadmin4:8
-    container_name: biblioteca_pgadmin
+    container_name: curso_pgadmin
     restart: unless-stopped
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-estudiante@curso.edu.co}
@@ -48,8 +53,13 @@ services:
     ports:
       - "${PGADMIN_PORT:-5050}:80"
     volumes:
-      # Configuración y conexiones guardadas de pgAdmin: persisten entre reinicios.
-      - ./pgadmin/data:/var/lib/pgadmin
+      # Configuración y conexiones guardadas de pgAdmin: persisten entre
+      # reinicios. Volumen nombrado (no una carpeta del host): la imagen de
+      # pgAdmin corre como usuario no-root fijo y, a diferencia de la de
+      # Postgres, no ajusta permisos de una carpeta bind-mounteada del host,
+      # así que un bind mount aquí falla con "Permission denied". No hay
+      # nada en estos archivos que un estudiante necesite editar a mano.
+      - pgadmin_data:/var/lib/pgadmin
       # Precarga la conexión al servidor "postgres" para que no haya que
       # crearla a mano la primera vez (solo pide la contraseña una vez).
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
@@ -58,8 +68,8 @@ services:
         condition: service_healthy
 
   node:
-    image: node:20-alpine
-    container_name: biblioteca_node
+    image: node:26-alpine
+    container_name: curso_node
     restart: unless-stopped
     working_dir: /usr/src/app
     environment:
@@ -92,3 +102,4 @@ services:
 
 volumes:
   node_modules:
+  pgadmin_data:
