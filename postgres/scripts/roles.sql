@@ -1,0 +1,430 @@
+\set ON_ERROR_STOP on
+
+-- =============================================================================
+-- roles.sql — Roles, vistas, rutinas encapsuladas y privilegios (Hito 5)
+-- =============================================================================
+DO $roles$
+DECLARE
+  rol record;
+BEGIN
+  FOR rol IN
+    SELECT * FROM (VALUES
+      ('biblioteca_lector',        'lector_dev'),
+      ('biblioteca_bibliotecario', 'bibliotecario_dev'),
+      ('biblioteca_administrador', 'administrador_dev'),
+      ('biblioteca_auditor',       'auditor_dev'),
+      ('biblioteca_api_login',     'api_login_dev')
+    ) AS r(nombre, contrasena)
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rol.nombre) THEN
+      EXECUTE format(
+        'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD %L',
+        rol.nombre, rol.contrasena
+      );
+    ELSE
+      EXECUTE format(
+        'ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD %L',
+        rol.nombre, rol.contrasena
+      );
+    END IF;
+  END LOOP;
+END
+$roles$;
+
+DO $owner$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'biblioteca_fn_owner') THEN
+    CREATE ROLE biblioteca_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+  ELSE
+    ALTER ROLE biblioteca_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+  END IF;
+END
+$owner$;
+
+REVOKE ALL ON SCHEMA biblioteca FROM PUBLIC;
+GRANT USAGE ON SCHEMA biblioteca TO
+  biblioteca_lector,
+  biblioteca_bibliotecario,
+  biblioteca_administrador,
+  biblioteca_auditor,
+  biblioteca_api_login;
+GRANT USAGE, CREATE ON SCHEMA biblioteca TO biblioteca_fn_owner;
+REVOKE CREATE ON SCHEMA biblioteca FROM
+  biblioteca_lector,
+  biblioteca_bibliotecario,
+  biblioteca_administrador,
+  biblioteca_auditor,
+  biblioteca_api_login;
+
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA biblioteca FROM PUBLIC,
+  biblioteca_lector, biblioteca_bibliotecario, biblioteca_administrador,
+  biblioteca_auditor, biblioteca_api_login;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA biblioteca FROM PUBLIC,
+  biblioteca_lector, biblioteca_bibliotecario, biblioteca_administrador,
+  biblioteca_auditor, biblioteca_api_login;
+REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA biblioteca FROM PUBLIC,
+  biblioteca_lector, biblioteca_bibliotecario, biblioteca_administrador,
+  biblioteca_auditor, biblioteca_api_login;
+
+-- -----------------------------------------------------------------------------
+-- Vistas (Catálogo y 4 Reportes del Auditor)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE VIEW biblioteca.catalogo_libros AS
+SELECT l.codigo,
+       l.isbn,
+       l.titulo,
+       l.edicion,
+       g.nombre AS genero,
+       e.nombre AS editorial,
+       COALESCE(array_agg(DISTINCT a.nombre)
+         FILTER (WHERE a.id_autor IS NOT NULL), ARRAY[]::varchar[]) AS autores,
+       count(u.codigo_unit)::integer AS ejemplares,
+       count(u.codigo_unit) FILTER (WHERE vu.disponibilidad)::integer AS disponibles
+FROM biblioteca.libro AS l
+JOIN biblioteca.genero AS g ON g.id_genero = l.id_genero
+JOIN biblioteca.editorial AS e ON e.id_editorial = l.id_editorial
+LEFT JOIN biblioteca.libro_autor AS la ON la.codigo_libro = l.codigo
+LEFT JOIN biblioteca.autor AS a ON a.id_autor = la.id_autor
+LEFT JOIN biblioteca.unidad AS u ON u.codigo_libro = l.codigo
+LEFT JOIN biblioteca.v_unidad AS vu ON vu.codigo_unit = u.codigo_unit
+GROUP BY l.codigo, l.isbn, l.titulo, l.edicion, g.nombre, e.nombre;
+
+CREATE OR REPLACE VIEW biblioteca.reporte_top_libros AS
+SELECT l.codigo,
+       l.titulo,
+       count(*)::integer AS total_prestamos
+FROM biblioteca.prestamo AS p
+JOIN biblioteca.unidad AS u ON u.codigo_unit = p.codigo
+JOIN biblioteca.libro AS l ON l.codigo = u.codigo_libro
+GROUP BY l.codigo, l.titulo
+ORDER BY total_prestamos DESC, l.titulo
+LIMIT 20;
+
+CREATE OR REPLACE VIEW biblioteca.reporte_lectores_que_mas_leen AS
+WITH conteo AS (
+  SELECT p.id_lector, count(*)::integer AS libros_devueltos
+  FROM biblioteca.prestamo AS p
+  WHERE p.fecha_devolucion IS NOT NULL
+  GROUP BY p.id_lector
+)
+SELECT l.documento,
+       l.nombre AS lector,
+       c.libros_devueltos
+FROM conteo AS c
+JOIN biblioteca.lector AS l ON l.documento = c.id_lector
+WHERE c.libros_devueltos = (SELECT max(libros_devueltos) FROM conteo);
+
+CREATE OR REPLACE VIEW biblioteca.reporte_morosos AS
+SELECT DISTINCT l.documento,
+       l.nombre AS lector
+FROM biblioteca.v_prestamo_en_mora AS m
+JOIN biblioteca.lector AS l ON l.documento = m.id_lector;
+
+CREATE OR REPLACE VIEW biblioteca.reporte_avisos_mora AS
+SELECT l.documento,
+       l.nombre AS nombre_lector,
+       l.correo,
+       l.telefono,
+       b.titulo,
+       m.fecha_esperada_devolucion,
+       m.dias_mora
+FROM biblioteca.v_prestamo_en_mora AS m
+JOIN biblioteca.lector AS l ON l.documento = m.id_lector
+JOIN biblioteca.unidad AS u ON u.codigo_unit = m.codigo
+JOIN biblioteca.libro AS b ON b.codigo = u.codigo_libro;
+
+-- -----------------------------------------------------------------------------
+-- Funciones SECURITY DEFINER (puertas controladas a tablas sensibles)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION biblioteca.auth_info(p_login text)
+RETURNS TABLE (
+  id_cuenta integer,
+  perfil text,
+  password_hash text,
+  lector_documento bigint,
+  id_empleado integer
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+  SELECT c.id_cuenta,
+         c.perfil::text,
+         c.login_contrasena,
+         l.documento,
+         b.id_empleado
+  FROM biblioteca.cuenta_usuario AS c
+  LEFT JOIN biblioteca.lector AS l ON l.id_cuenta = c.id_cuenta
+  LEFT JOIN biblioteca.bibliotecario AS b ON b.id_cuenta = c.id_cuenta
+  WHERE c.login_nombre = p_login
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.historial_lector(p_documento bigint)
+RETURNS TABLE (
+  id_prestamo integer,
+  fecha_prestamo date,
+  fecha_devolucion date,
+  codigo_unit varchar,
+  titulo varchar,
+  fecha_esperada date,
+  en_mora boolean
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+  SELECT p.id_prestamo,
+         p.fecha_prestamo,
+         p.fecha_devolucion,
+         p.codigo,
+         l.titulo,
+         p.fecha_prestamo + biblioteca.plazo_prestamo_dias(),
+         p.fecha_devolucion IS NULL
+           AND p.fecha_prestamo + biblioteca.plazo_prestamo_dias() < CURRENT_DATE
+  FROM biblioteca.prestamo AS p
+  JOIN biblioteca.unidad AS u ON u.codigo_unit = p.codigo
+  JOIN biblioteca.libro AS l ON l.codigo = u.codigo_libro
+  WHERE p.id_lector = p_documento
+  ORDER BY p.fecha_prestamo DESC, p.id_prestamo DESC
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.cuentas_bibliotecario()
+RETURNS TABLE (
+  id_cuenta integer,
+  login_nombre varchar,
+  nombre varchar,
+  id_empleado integer
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+  SELECT c.id_cuenta, c.login_nombre, b.nombre, b.id_empleado
+  FROM biblioteca.cuenta_usuario AS c
+  JOIN biblioteca.bibliotecario AS b ON b.id_cuenta = c.id_cuenta
+  WHERE c.perfil = 'bibliotecario'::biblioteca.tipo_perfil
+  ORDER BY c.id_cuenta
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.crear_cuenta_bibliotecario(
+  p_id_cuenta integer,
+  p_id_empleado integer,
+  p_login text,
+  p_password_hash text,
+  p_nombre text,
+  p_creado_por integer
+)
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_id_cuenta integer;
+  v_id_empleado integer;
+BEGIN
+  IF p_password_hash !~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'La contraseña debe llegar como hash bcrypt';
+  END IF;
+
+  v_id_cuenta := COALESCE(p_id_cuenta, (SELECT COALESCE(MAX(id_cuenta), 0) + 1 FROM biblioteca.cuenta_usuario));
+  v_id_empleado := COALESCE(p_id_empleado, (SELECT COALESCE(MAX(id_empleado), 0) + 1 FROM biblioteca.bibliotecario));
+
+  INSERT INTO biblioteca.cuenta_usuario (id_cuenta, perfil, login_nombre, login_contrasena, creado_por)
+  VALUES (v_id_cuenta, 'bibliotecario', p_login, p_password_hash, p_creado_por);
+
+  INSERT INTO biblioteca.bibliotecario (id_empleado, id_cuenta, nombre)
+  VALUES (v_id_empleado, v_id_cuenta, p_nombre);
+
+  RETURN v_id_cuenta;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.crear_cuenta_lector(
+  p_id_cuenta integer,
+  p_documento bigint,
+  p_login text,
+  p_password_hash text,
+  p_nombre text,
+  p_correo text,
+  p_telefono text,
+  p_creado_por integer
+)
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_id_cuenta integer;
+BEGIN
+  IF p_password_hash !~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'La contraseña debe llegar como hash bcrypt';
+  END IF;
+
+  v_id_cuenta := COALESCE(p_id_cuenta, (SELECT COALESCE(MAX(id_cuenta), 0) + 1 FROM biblioteca.cuenta_usuario));
+
+  INSERT INTO biblioteca.cuenta_usuario (id_cuenta, perfil, login_nombre, login_contrasena, creado_por)
+  VALUES (v_id_cuenta, 'lector', p_login, p_password_hash, p_creado_por);
+
+  INSERT INTO biblioteca.lector (documento, id_cuenta, nombre, correo, telefono)
+  VALUES (p_documento, v_id_cuenta, p_nombre, p_correo, p_telefono);
+
+  RETURN v_id_cuenta;
+END
+$function$;
+
+-- Registra un préstamo aplicando las reglas de negocio (mora, máx 3, unidad libre)
+CREATE OR REPLACE FUNCTION biblioteca.registrar_prestamo(
+  p_documento bigint,
+  p_codigo_unit varchar,
+  p_id_empleado integer
+)
+RETURNS TABLE (
+  id_prestamo integer,
+  fecha_prestamo date,
+  fecha_esperada date,
+  id_lector bigint,
+  codigo varchar,
+  id_empleado integer
+)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_id integer;
+  v_abiertos integer;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM biblioteca.lector WHERE documento = p_documento) THEN
+    RAISE EXCEPTION 'El lector % no existe', p_documento;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM biblioteca.unidad WHERE codigo_unit = p_codigo_unit) THEN
+    RAISE EXCEPTION 'La unidad % no existe', p_codigo_unit;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM biblioteca.prestamo
+    WHERE codigo = p_codigo_unit AND fecha_devolucion IS NULL
+  ) THEN
+    RAISE EXCEPTION 'La unidad % ya está prestada', p_codigo_unit;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM biblioteca.v_prestamo_en_mora WHERE id_lector = p_documento
+  ) THEN
+    RAISE EXCEPTION 'El lector % tiene préstamos en mora', p_documento;
+  END IF;
+
+  SELECT count(*) INTO v_abiertos
+  FROM biblioteca.prestamo
+  WHERE prestamo.id_lector = p_documento AND fecha_devolucion IS NULL;
+
+  IF v_abiertos >= 3 THEN
+    RAISE EXCEPTION 'El lector % ya tiene el máximo de 3 préstamos abiertos', p_documento;
+  END IF;
+
+  SELECT COALESCE(MAX(p.id_prestamo), 0) + 1 INTO v_id FROM biblioteca.prestamo AS p;
+
+  INSERT INTO biblioteca.prestamo (id_prestamo, fecha_prestamo, fecha_devolucion, id_lector, codigo, id_empleado)
+  VALUES (v_id, CURRENT_DATE, NULL, p_documento, p_codigo_unit, p_id_empleado);
+
+  RETURN QUERY
+  SELECT v_id, CURRENT_DATE, CURRENT_DATE + biblioteca.plazo_prestamo_dias(),
+         p_documento, p_codigo_unit, p_id_empleado;
+END
+$function$;
+
+-- Registra la devolución de un préstamo abierto
+CREATE OR REPLACE FUNCTION biblioteca.registrar_devolucion(p_id_prestamo integer)
+RETURNS TABLE (
+  id_prestamo integer,
+  fecha_prestamo date,
+  fecha_devolucion date,
+  id_lector bigint,
+  codigo varchar
+)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+BEGIN
+  UPDATE biblioteca.prestamo AS p
+  SET fecha_devolucion = CURRENT_DATE
+  WHERE p.id_prestamo = p_id_prestamo
+    AND p.fecha_devolucion IS NULL;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'El préstamo % no existe o ya fue devuelto', p_id_prestamo;
+  END IF;
+
+  RETURN QUERY
+  SELECT p.id_prestamo, p.fecha_prestamo, p.fecha_devolucion, p.id_lector, p.codigo
+  FROM biblioteca.prestamo AS p
+  WHERE p.id_prestamo = p_id_prestamo;
+END
+$function$;
+
+-- -----------------------------------------------------------------------------
+-- Permisos mínimos para biblioteca_fn_owner y cambio de dueño
+-- -----------------------------------------------------------------------------
+GRANT SELECT (id_cuenta, perfil, login_nombre, login_contrasena) ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
+GRANT SELECT (id_cuenta, documento) ON biblioteca.lector TO biblioteca_fn_owner;
+GRANT SELECT (id_cuenta, id_empleado, nombre) ON biblioteca.bibliotecario TO biblioteca_fn_owner;
+GRANT INSERT (id_cuenta, perfil, login_nombre, login_contrasena, creado_por) ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
+GRANT INSERT (id_empleado, id_cuenta, nombre) ON biblioteca.bibliotecario TO biblioteca_fn_owner;
+GRANT INSERT (documento, id_cuenta, nombre, correo, telefono) ON biblioteca.lector TO biblioteca_fn_owner;
+GRANT SELECT, INSERT ON biblioteca.prestamo TO biblioteca_fn_owner;
+GRANT UPDATE (fecha_devolucion) ON biblioteca.prestamo TO biblioteca_fn_owner;
+GRANT SELECT ON biblioteca.unidad, biblioteca.libro, biblioteca.v_prestamo_en_mora TO biblioteca_fn_owner;
+GRANT EXECUTE ON FUNCTION biblioteca.plazo_prestamo_dias() TO biblioteca_fn_owner;
+
+ALTER FUNCTION biblioteca.auth_info(text) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.historial_lector(bigint) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.cuentas_bibliotecario() OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.crear_cuenta_bibliotecario(integer, integer, text, text, text, integer) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.crear_cuenta_lector(integer, bigint, text, text, text, text, text, integer) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.registrar_prestamo(bigint, varchar, integer) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.registrar_devolucion(integer) OWNER TO biblioteca_fn_owner;
+
+REVOKE CREATE ON SCHEMA biblioteca FROM biblioteca_fn_owner;
+
+-- -----------------------------------------------------------------------------
+-- Matriz final de privilegios por rol
+-- -----------------------------------------------------------------------------
+GRANT SELECT ON biblioteca.catalogo_libros TO biblioteca_lector, biblioteca_bibliotecario;
+GRANT EXECUTE ON FUNCTION biblioteca.historial_lector(bigint) TO biblioteca_lector;
+GRANT EXECUTE ON FUNCTION biblioteca.plazo_prestamo_dias() TO biblioteca_lector, biblioteca_bibliotecario, biblioteca_auditor;
+GRANT EXECUTE ON FUNCTION biblioteca.auth_info(text) TO biblioteca_api_login;
+GRANT EXECUTE ON FUNCTION biblioteca.cuentas_bibliotecario() TO biblioteca_administrador;
+GRANT EXECUTE ON FUNCTION biblioteca.crear_cuenta_bibliotecario(integer, integer, text, text, text, integer) TO biblioteca_administrador;
+GRANT EXECUTE ON FUNCTION biblioteca.crear_cuenta_lector(integer, bigint, text, text, text, text, text, integer) TO biblioteca_bibliotecario;
+GRANT EXECUTE ON FUNCTION biblioteca.registrar_prestamo(bigint, varchar, integer) TO biblioteca_bibliotecario;
+GRANT EXECUTE ON FUNCTION biblioteca.registrar_devolucion(integer) TO biblioteca_bibliotecario;
+
+GRANT SELECT ON
+  biblioteca.lector,
+  biblioteca.bibliotecario,
+  biblioteca.editorial,
+  biblioteca.genero,
+  biblioteca.autor,
+  biblioteca.libro,
+  biblioteca.libro_autor,
+  biblioteca.unidad,
+  biblioteca.prestamo,
+  biblioteca.v_unidad,
+  biblioteca.v_prestamo_en_mora
+TO biblioteca_bibliotecario;
+
+GRANT INSERT (nombre) ON biblioteca.editorial, biblioteca.genero, biblioteca.autor TO biblioteca_bibliotecario;
+GRANT UPDATE (nombre) ON biblioteca.editorial, biblioteca.genero, biblioteca.autor TO biblioteca_bibliotecario;
+GRANT INSERT (codigo, isbn, titulo, edicion, id_genero, id_editorial) ON biblioteca.libro TO biblioteca_bibliotecario;
+GRANT UPDATE (titulo, edicion, id_genero, id_editorial) ON biblioteca.libro TO biblioteca_bibliotecario;
+GRANT INSERT (codigo_libro, id_autor) ON biblioteca.libro_autor TO biblioteca_bibliotecario;
+GRANT DELETE ON biblioteca.libro_autor TO biblioteca_bibliotecario;
+GRANT INSERT (codigo_unit, codigo_libro) ON biblioteca.unidad TO biblioteca_bibliotecario;
+GRANT UPDATE (nombre, correo, telefono) ON biblioteca.lector TO biblioteca_bibliotecario;
+
+GRANT SELECT ON
+  biblioteca.reporte_top_libros,
+  biblioteca.reporte_lectores_que_mas_leen,
+  biblioteca.reporte_morosos,
+  biblioteca.reporte_avisos_mora
+TO biblioteca_auditor;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA biblioteca REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE biblioteca_fn_owner IN SCHEMA biblioteca REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
