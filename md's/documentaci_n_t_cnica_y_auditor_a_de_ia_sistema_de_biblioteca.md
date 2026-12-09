@@ -784,11 +784,31 @@ distintas. Sus valores de desarrollo están definidos en `roles.sql`.
 | API como única comunicación | Cumplido en el código actual |
 | Bajas lógicas de libros y lectores | Pendiente |
 | Desactivación de cuentas | Pendiente |
-| Pruebas HTTP reproducibles documentadas | Pendiente |
+| Pruebas HTTP reproducibles documentadas | Cumplido |
 | Recarga limpia con hashes | Pendiente de estandarizar |
 
 El detalle de todas las correcciones necesarias está en
 [`pendientes-para-cierre-de-auditoria-del-hito-5.md`](./pendientes-para-cierre-de-auditoria-del-hito-5.md).
+
+## 6. Colección reproducible de pruebas HTTP
+
+La colección [`pruebas.http`](../node/proyecto/pruebas.http) contiene casos
+para VS Code o clientes compatibles con archivos `.http`. Las pruebas usan
+las credenciales reales de la base actual y realizan las siguientes acciones:
+
+- Login fallido.
+- Login por cada perfil.
+- Consulta del catálogo como bibliotecario.
+- Préstamo válido y prueba de unidad ya ocupada.
+- Rechazo de reportes al bibliotecario.
+- Consulta de historial propio como lector.
+- Rechazo de operaciones administrativas al lector.
+- Consulta válida y consulta fuera de la lista blanca como auditor.
+- Rechazo de contraseña corta y alta válida como administrador.
+
+Las solicitudes reutilizan los tokens obtenidos mediante variables nombradas
+en el archivo. Deben ejecutarse en el orden indicado o reiniciarse las
+pruebas que dependen de una unidad disponible.
 
 ## 5. Control de coherencia documental
 

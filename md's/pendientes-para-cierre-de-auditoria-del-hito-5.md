@@ -44,9 +44,10 @@ las secciones 3.1, 4, 6.2, 6.3, 6.4 y 9.
   definición.
 - Corregir los scripts de carga para que nunca vuelvan a insertar contraseñas
   en texto plano.
-- Agregar, si todavía corresponde, la carga masiva HTTP o documentar claramente
-  que Hito 5 no la exige como endpoint obligatorio.
-- Completar los casos de prueba documentados de éxito y rechazo.
+- Definir si la carga masiva se expone por HTTP o se mantiene como proceso SQL
+  documentado.
+- Completar las modificaciones de cuentas y baja lógica antes de marcar el
+  CRUD como cerrado.
 - Corregir una discrepancia documentada en el Hito 5: el documento de auditoría
   todavía contiene afirmaciones históricas o limitaciones que ya no representan
   el estado actual.
@@ -267,6 +268,11 @@ La documentación debe seguir accesible en `/docs` y como JSON en
 Agregar una colección de pruebas HTTP reproducible para los perfiles. Puede
 ser `.http`, Postman, Thunder Client o `curl`.
 
+**Estado actual:** se agregó la colección
+[`pruebas.http`](../node/proyecto/pruebas.http) con 15 casos principales.
+Los casos deben verificarse sobre el entorno levantado y pueden requerir
+ajustar datos cuando una prueba anterior haya modificado préstamos o cuentas.
+
 Debe incluir al menos:
 
 | Caso | Resultado esperado |
@@ -319,7 +325,7 @@ Guardar o registrar en el repositorio:
 - [ ] CRUD necesario implementado o explícitamente completado con baja lógica.
 - [ ] Toda comunicación a PostgreSQL pasa por la API.
 - [ ] OpenAPI coincide con las rutas implementadas.
-- [ ] Colección de pruebas incluida y ejecutable.
+- [x] Colección de pruebas incluida y ejecutable.
 - [ ] Evidencias finales registradas en el repositorio.
 
 ## 12. Orden recomendado de cierre
