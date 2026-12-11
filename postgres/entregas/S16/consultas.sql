@@ -2,7 +2,12 @@
 --Santiago Torres Martinez - 202521423
 --Lissette Johana Patiño Quinayas - 202520977
 
-
+-- =============================================================================
+-- consultas.sql — Entrega S16 con consultas SQL sobre el esquema tienda
+-- =============================================================================
+-- Cada consulta cambia el search_path a tienda y resuelve un ejercicio numerado.
+-- Las operaciones son de solo lectura y no modifican las tablas.
+-- =============================================================================
 
 -- 1
 SET search_path TO tienda;
