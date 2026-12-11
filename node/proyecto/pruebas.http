@@ -1,0 +1,110 @@
+@base = http://localhost:3000
+
+# Variables REST:
+# - {{base}} identifica el servidor local.
+# - Los tokens extraídos de loginBiblio, loginLector, loginAuditor y loginAdmin
+#   autorizan los siguientes casos sin enviar usuario y contraseña cada vez.
+# Colección de pruebas del Hito 5.
+# Ejecutar en orden porque las pruebas de sesión reutilizan los tokens y
+# el préstamo válido deja la unidad ocupada para la prueba siguiente.
+
+### 1. Login fallido (401)
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "inexistente", "contrasena": "clave_incorrecta"}
+
+### 2. Login Bibliotecario
+# @name loginBiblio
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "bib001", "contrasena": "biblioteca2026"}
+
+###
+@tokenBiblio = {{loginBiblio.response.body.token}}
+
+### 3. Consultar catálogo como bibliotecario (200)
+GET {{base}}/libros
+Authorization: Bearer {{tokenBiblio}}
+
+### 4. Registrar préstamo válido (201)
+POST {{base}}/prestamos
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"documento": 1000000001, "codigo_unit": "U-001-1"}
+
+### 5. Intentar prestar la misma unidad ya ocupada (422)
+POST {{base}}/prestamos
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"documento": 1000000002, "codigo_unit": "U-001-1"}
+
+### 6. Intentar consultar reportes como bibliotecario (403)
+GET {{base}}/reportes/morosos
+Authorization: Bearer {{tokenBiblio}}
+
+### 7. Login Lector
+# @name loginLector
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "mariana.gomez@correo-ejemplo.edu.co", "contrasena": "biblioteca2026"}
+
+###
+@tokenLector = {{loginLector.response.body.token}}
+
+### 8. Consultar historial propio como lector (200)
+GET {{base}}/mis-prestamos
+Authorization: Bearer {{tokenLector}}
+
+### 9. Intentar crear un libro como lector (403)
+POST {{base}}/libros
+Authorization: Bearer {{tokenLector}}
+Content-Type: application/json
+
+{"codigo": 888, "isbn": "9780000000888", "titulo": "Intento", "edicion": "1", "id_genero": 1, "id_editorial": 1}
+
+### 10. Login Auditor
+# @name loginAuditor
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "audit001", "contrasena": "biblioteca2026"}
+
+###
+@tokenAuditor = {{loginAuditor.response.body.token}}
+
+### 11. Consultar reporte válido como auditor (200)
+GET {{base}}/reportes/top-libros
+Authorization: Bearer {{tokenAuditor}}
+
+### 12. Consultar reporte inexistente / fuera de lista blanca (404)
+GET {{base}}/reportes/cuenta_usuario
+Authorization: Bearer {{tokenAuditor}}
+
+### 13. Login Administrador
+# @name loginAdmin
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "admin001", "contrasena": "biblioteca2026"}
+
+###
+@tokenAdmin = {{loginAdmin.response.body.token}}
+
+### 14. Crear cuenta de bibliotecario con contraseña corta (400)
+POST {{base}}/cuentas
+Authorization: Bearer {{tokenAdmin}}
+Content-Type: application/json
+
+{"usuario": "nuevo_biblio", "contrasena": "123", "nombre": "Nuevo"}
+
+### 15. Crear cuenta de bibliotecario válida (201)
+POST {{base}}/cuentas
+Authorization: Bearer {{tokenAdmin}}
+Content-Type: application/json
+
+{"usuario": "nuevo_biblio", "contrasena": "clave_segura_2026", "nombre": "Nuevo Bibliotecario"}
