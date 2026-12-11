@@ -87,6 +87,7 @@ LEFT JOIN biblioteca.libro_autor AS la ON la.codigo_libro = l.codigo
 LEFT JOIN biblioteca.autor AS a ON a.id_autor = la.id_autor
 LEFT JOIN biblioteca.unidad AS u ON u.codigo_libro = l.codigo
 LEFT JOIN biblioteca.v_unidad AS vu ON vu.codigo_unit = u.codigo_unit
+WHERE l.activo
 GROUP BY l.codigo, l.isbn, l.titulo, l.edicion, g.nombre, e.nombre;
 
 CREATE OR REPLACE VIEW biblioteca.reporte_top_libros AS
@@ -156,6 +157,7 @@ AS $function$
   LEFT JOIN biblioteca.lector AS l ON l.id_cuenta = c.id_cuenta
   LEFT JOIN biblioteca.bibliotecario AS b ON b.id_cuenta = c.id_cuenta
   WHERE c.login_nombre = p_login
+    AND c.activo
 $function$;
 
 CREATE OR REPLACE FUNCTION biblioteca.historial_lector(p_documento bigint)
@@ -186,17 +188,20 @@ AS $function$
   ORDER BY p.fecha_prestamo DESC, p.id_prestamo DESC
 $function$;
 
+DROP FUNCTION IF EXISTS biblioteca.cuentas_bibliotecario();
+DROP FUNCTION IF EXISTS biblioteca.registrar_devolucion(integer);
 CREATE OR REPLACE FUNCTION biblioteca.cuentas_bibliotecario()
 RETURNS TABLE (
-  id_cuenta integer,
+  id_cuenta    integer,
   login_nombre varchar,
-  nombre varchar,
-  id_empleado integer
+  nombre       varchar,
+  id_empleado  integer,
+  activo       boolean
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = biblioteca, pg_temp
 AS $function$
-  SELECT c.id_cuenta, c.login_nombre, b.nombre, b.id_empleado
+  SELECT c.id_cuenta, c.login_nombre, b.nombre, b.id_empleado, c.activo
   FROM biblioteca.cuenta_usuario AS c
   JOIN biblioteca.bibliotecario AS b ON b.id_cuenta = c.id_cuenta
   WHERE c.perfil = 'bibliotecario'::biblioteca.tipo_perfil
@@ -271,57 +276,43 @@ $function$;
 
 -- Registra un préstamo aplicando las reglas de negocio (mora, máx 3, unidad libre)
 CREATE OR REPLACE FUNCTION biblioteca.registrar_prestamo(
-  p_documento bigint,
+  p_documento   bigint,
   p_codigo_unit varchar,
   p_id_empleado integer
 )
 RETURNS TABLE (
-  id_prestamo integer,
+  id_prestamo    integer,
   fecha_prestamo date,
   fecha_esperada date,
-  id_lector bigint,
-  codigo varchar,
-  id_empleado integer
+  id_lector      bigint,
+  codigo         varchar,
+  id_empleado    integer
 )
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = biblioteca, pg_temp
 AS $function$
 DECLARE
   v_id integer;
-  v_abiertos integer;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM biblioteca.lector WHERE documento = p_documento) THEN
-    RAISE EXCEPTION 'El lector % no existe', p_documento;
+  IF NOT EXISTS (SELECT 1 FROM biblioteca.lector AS l
+                  WHERE l.documento = p_documento) THEN
+    RAISE EXCEPTION 'El lector % no existe', p_documento USING ERRCODE = 'BP008';
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM biblioteca.unidad WHERE codigo_unit = p_codigo_unit) THEN
-    RAISE EXCEPTION 'La unidad % no existe', p_codigo_unit;
+  IF NOT EXISTS (SELECT 1 FROM biblioteca.unidad AS u
+                  WHERE u.codigo_unit = p_codigo_unit) THEN
+    RAISE EXCEPTION 'La unidad % no existe', p_codigo_unit USING ERRCODE = 'BP008';
   END IF;
 
-  IF EXISTS (
-    SELECT 1 FROM biblioteca.prestamo
-    WHERE codigo = p_codigo_unit AND fecha_devolucion IS NULL
-  ) THEN
-    RAISE EXCEPTION 'La unidad % ya está prestada', p_codigo_unit;
-  END IF;
+  -- Evita que dos préstamos simultáneos obtengan el mismo id_prestamo
+  PERFORM pg_advisory_xact_lock(hashtext('biblioteca.prestamo.id'));
 
-  IF EXISTS (
-    SELECT 1 FROM biblioteca.v_prestamo_en_mora WHERE id_lector = p_documento
-  ) THEN
-    RAISE EXCEPTION 'El lector % tiene préstamos en mora', p_documento;
-  END IF;
+  SELECT COALESCE(MAX(pr.id_prestamo), 0) + 1 INTO v_id
+    FROM biblioteca.prestamo AS pr;
 
-  SELECT count(*) INTO v_abiertos
-  FROM biblioteca.prestamo
-  WHERE prestamo.id_lector = p_documento AND fecha_devolucion IS NULL;
-
-  IF v_abiertos >= 3 THEN
-    RAISE EXCEPTION 'El lector % ya tiene el máximo de 3 préstamos abiertos', p_documento;
-  END IF;
-
-  SELECT COALESCE(MAX(p.id_prestamo), 0) + 1 INTO v_id FROM biblioteca.prestamo AS p;
-
-  INSERT INTO biblioteca.prestamo (id_prestamo, fecha_prestamo, fecha_devolucion, id_lector, codigo, id_empleado)
+  -- Las reglas de negocio (BP001 a BP007) las aplica trg_validar_prestamo
+  INSERT INTO biblioteca.prestamo
+         (id_prestamo, fecha_prestamo, fecha_devolucion, id_lector, codigo, id_empleado)
   VALUES (v_id, CURRENT_DATE, NULL, p_documento, p_codigo_unit, p_id_empleado);
 
   RETURN QUERY
@@ -331,6 +322,7 @@ END
 $function$;
 
 -- Registra la devolución de un préstamo abierto
+
 CREATE OR REPLACE FUNCTION biblioteca.registrar_devolucion(p_id_prestamo integer)
 RETURNS TABLE (
   id_prestamo integer,
@@ -348,9 +340,10 @@ BEGIN
   WHERE p.id_prestamo = p_id_prestamo
     AND p.fecha_devolucion IS NULL;
 
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'El préstamo % no existe o ya fue devuelto', p_id_prestamo;
-  END IF;
+    IF NOT FOUND THEN
+     RAISE EXCEPTION 'El préstamo % no existe o ya fue devuelto', p_id_prestamo
+        USING ERRCODE = 'BP005';
+    END IF;
 
   RETURN QUERY
   SELECT p.id_prestamo, p.fecha_prestamo, p.fecha_devolucion, p.id_lector, p.codigo
@@ -359,9 +352,86 @@ BEGIN
 END
 $function$;
 
+CREATE OR REPLACE FUNCTION biblioteca.desactivar_lector(p_documento bigint)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_id_cuenta integer;
+BEGIN
+  UPDATE biblioteca.lector AS l
+     SET activo = false
+   WHERE l.documento = p_documento
+  RETURNING l.id_cuenta INTO v_id_cuenta;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'El lector % no existe', p_documento USING ERRCODE = 'BP008';
+  END IF;
+
+  -- Mismo estado en la cuenta, para que no pueda iniciar sesión
+  UPDATE biblioteca.cuenta_usuario AS c
+     SET activo = false
+   WHERE c.id_cuenta = v_id_cuenta;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.editar_cuenta_bibliotecario(
+  p_id_cuenta integer,
+  p_login     text,
+  p_nombre    text
+)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM biblioteca.cuenta_usuario AS c
+                  WHERE c.id_cuenta = p_id_cuenta
+                    AND c.perfil = 'bibliotecario'::biblioteca.tipo_perfil) THEN
+    RAISE EXCEPTION 'La cuenta % no es de bibliotecario', p_id_cuenta
+      USING ERRCODE = 'BP008';
+  END IF;
+
+  UPDATE biblioteca.cuenta_usuario AS c
+     SET login_nombre = COALESCE(p_login, c.login_nombre)
+   WHERE c.id_cuenta = p_id_cuenta;
+
+  UPDATE biblioteca.bibliotecario AS b
+     SET nombre = COALESCE(p_nombre, b.nombre)
+   WHERE b.id_cuenta = p_id_cuenta;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION biblioteca.desactivar_cuenta_bibliotecario(p_id_cuenta integer)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+BEGIN
+  UPDATE biblioteca.cuenta_usuario AS c
+     SET activo = false
+   WHERE c.id_cuenta = p_id_cuenta
+     AND c.perfil = 'bibliotecario'::biblioteca.tipo_perfil;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'La cuenta % no es de bibliotecario', p_id_cuenta
+      USING ERRCODE = 'BP008';
+  END IF;
+END
+$function$;
+
+REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA biblioteca FROM PUBLIC;
+
 -- -----------------------------------------------------------------------------
 -- Permisos mínimos para biblioteca_fn_owner y cambio de dueño
 -- -----------------------------------------------------------------------------
+GRANT SELECT (activo)       ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
+GRANT SELECT (activo)       ON biblioteca.lector         TO biblioteca_fn_owner;
+GRANT UPDATE (activo)       ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
+GRANT UPDATE (activo)       ON biblioteca.lector         TO biblioteca_fn_owner;
+GRANT UPDATE (login_nombre) ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
+GRANT UPDATE (nombre)       ON biblioteca.bibliotecario  TO biblioteca_fn_owner;
 GRANT SELECT (id_cuenta, perfil, login_nombre, login_contrasena) ON biblioteca.cuenta_usuario TO biblioteca_fn_owner;
 GRANT SELECT (id_cuenta, documento) ON biblioteca.lector TO biblioteca_fn_owner;
 GRANT SELECT (id_cuenta, id_empleado, nombre) ON biblioteca.bibliotecario TO biblioteca_fn_owner;
@@ -373,6 +443,9 @@ GRANT UPDATE (fecha_devolucion) ON biblioteca.prestamo TO biblioteca_fn_owner;
 GRANT SELECT ON biblioteca.unidad, biblioteca.libro, biblioteca.v_prestamo_en_mora TO biblioteca_fn_owner;
 GRANT EXECUTE ON FUNCTION biblioteca.plazo_prestamo_dias() TO biblioteca_fn_owner;
 
+ALTER FUNCTION biblioteca.desactivar_lector(bigint) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.editar_cuenta_bibliotecario(integer, text, text) OWNER TO biblioteca_fn_owner;
+ALTER FUNCTION biblioteca.desactivar_cuenta_bibliotecario(integer) OWNER TO biblioteca_fn_owner;
 ALTER FUNCTION biblioteca.auth_info(text) OWNER TO biblioteca_fn_owner;
 ALTER FUNCTION biblioteca.historial_lector(bigint) OWNER TO biblioteca_fn_owner;
 ALTER FUNCTION biblioteca.cuentas_bibliotecario() OWNER TO biblioteca_fn_owner;
@@ -395,6 +468,11 @@ GRANT EXECUTE ON FUNCTION biblioteca.crear_cuenta_bibliotecario(integer, integer
 GRANT EXECUTE ON FUNCTION biblioteca.crear_cuenta_lector(integer, bigint, text, text, text, text, text, integer) TO biblioteca_bibliotecario;
 GRANT EXECUTE ON FUNCTION biblioteca.registrar_prestamo(bigint, varchar, integer) TO biblioteca_bibliotecario;
 GRANT EXECUTE ON FUNCTION biblioteca.registrar_devolucion(integer) TO biblioteca_bibliotecario;
+GRANT UPDATE (activo) ON biblioteca.libro TO biblioteca_bibliotecario;
+GRANT EXECUTE ON FUNCTION biblioteca.desactivar_lector(bigint) TO biblioteca_bibliotecario;
+GRANT EXECUTE ON FUNCTION biblioteca.editar_cuenta_bibliotecario(integer, text, text),
+                          biblioteca.desactivar_cuenta_bibliotecario(integer)
+  TO biblioteca_administrador;
 
 GRANT SELECT ON
   biblioteca.lector,

@@ -27,6 +27,7 @@
 -- =============================================================================
 
 \set ON_ERROR_STOP on
+\i /scripts/semilla-hash.sql
 \if :{?archivo}
 \else
     \set archivo /scripts/datos/lectores_semilla.csv
@@ -36,6 +37,12 @@
 SET search_path TO biblioteca, public;
 
 BEGIN;
+
+\if :{?reiniciar}
+  DELETE FROM prestamo;
+  DELETE FROM lector;
+  DELETE FROM cuenta_usuario WHERE perfil = 'lector';
+\endif
 
 TRUNCATE stg_linea, stg_lector RESTART IDENTITY;
 
@@ -83,11 +90,11 @@ WHERE motivo IS NULL
 
 -- 5a. Cuentas de usuario (padre). id_cuenta = máximo existente + posición.
 INSERT INTO cuenta_usuario (id_cuenta, perfil, login_nombre, login_contrasena)
-SELECT (SELECT coalesce(max(id_cuenta), 0) FROM cuenta_usuario)
+SELECT (SELECT GREATEST(coalesce(max(id_cuenta), 0), 99) FROM cuenta_usuario)
          + row_number() OVER (ORDER BY linea_csv),
        'lector'::tipo_perfil,
        correo,
-       '123456'
+       :'hash_semilla'
 FROM stg_lector
 WHERE motivo IS NULL;
 

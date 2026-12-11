@@ -28,6 +28,7 @@
 -- =============================================================================
 
 \set ON_ERROR_STOP on
+\i /scripts/semilla-hash.sql
 \if :{?archivo}
 \else
     \set archivo /scripts/datos/bibliotecario.csv
@@ -36,6 +37,10 @@
 SET search_path TO biblioteca, public;
 
 BEGIN;
+\if :{?reiniciar}
+  DELETE FROM bibliotecario;
+  DELETE FROM cuenta_usuario WHERE perfil = 'bibliotecario';
+\endif
 
 TRUNCATE stg_linea, stg_bibliotecario RESTART IDENTITY;
 
@@ -84,7 +89,7 @@ INSERT INTO cuenta_usuario (id_cuenta, perfil, login_nombre, login_contrasena)
 SELECT id_cuenta::integer,
        'bibliotecario'::tipo_perfil,
        'bib' || lpad(id_empleado, 3, '0'),
-       '123456'
+       :'hash_semilla'
 FROM stg_bibliotecario
 WHERE motivo IS NULL;
 

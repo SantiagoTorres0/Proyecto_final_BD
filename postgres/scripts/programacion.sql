@@ -24,7 +24,7 @@ SET search_path TO biblioteca;
 --
 -- Orden de ejecución:
 --   01_esquema.sql -> 02_staging.sql -> cargas S14-* (libros, lectores,
---   bibliotecarios, unidades, préstamos, devoluciones) -> 03_trigger_mora.sql
+--   bibliotecarios, unidades, devoluciones, préstamos) -> 03_trigger_mora.sql
 --
 -- IMPORTANTE: este script se ejecuta DESPUÉS de las cargas. prestamo.csv inserta
 -- préstamos históricos y, con el trigger activo, los de lectores con mora serían
@@ -40,6 +40,8 @@ SET search_path TO biblioteca;
 -- -----------------------------------------------------------------------------
 -- 1. La FUNCIÓN del trigger: contiene la lógica de la regla
 -- -----------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_bloquear_prestamo_moroso ON biblioteca.prestamo;
+DROP FUNCTION IF EXISTS biblioteca.bloquear_prestamo_moroso();
 CREATE OR REPLACE FUNCTION bloquear_prestamo_moroso()   -- crea (o reemplaza) la función; no recibe parámetros
 RETURNS trigger                                         -- las funciones de trigger siempre devuelven el tipo "trigger"
 LANGUAGE plpgsql                                        -- escrita en PL/pgSQL, el lenguaje procedural de PostgreSQL
@@ -141,11 +143,12 @@ LANGUAGE plpgsql
 SET search_path = biblioteca
 AS $$
 DECLARE
-  v_dias    integer;   -- días de mora del lector (NULL si no tiene mora)
-  v_activos integer;   -- préstamos abiertos que ya tiene el lector
+  v_dias          integer;
+  v_activos       integer;
+  v_lector_activo boolean;
+  v_libro_activo  boolean;
 BEGIN
-  -- ---- B5: fechas futuras -----------------------------------------------------
-  -- No puede ser un CHECK: CURRENT_DATE no es inmutable.
+  -- B5 (BP004): sin fechas futuras
   IF NEW.fecha_prestamo > CURRENT_DATE THEN
     RAISE EXCEPTION 'La fecha de préstamo (%) no puede ser futura.', NEW.fecha_prestamo
       USING ERRCODE = 'BP004';
@@ -156,15 +159,12 @@ BEGIN
       USING ERRCODE = 'BP004';
   END IF;
 
-  -- Un préstamo que ya viene cerrado (devolución) no ocupa unidad ni cupo:
-  -- A1, B1 y B2 solo aplican a préstamos abiertos.
+  -- Un préstamo cerrado no ocupa unidad ni cupo
   IF NEW.fecha_devolucion IS NOT NULL THEN
     RETURN NEW;
   END IF;
 
-  -- En un UPDATE que deja el préstamo abierto para el mismo lector y la misma
-  -- unidad (por ejemplo corregir fecha_prestamo) no hay nada nuevo que validar;
-  -- así no se bloquea el mantenimiento de un préstamo ya vencido.
+  -- Un UPDATE que no cambia lector ni unidad no tiene nada nuevo que validar
   IF TG_OP = 'UPDATE'
      AND OLD.fecha_devolucion IS NULL
      AND OLD.id_lector = NEW.id_lector
@@ -172,40 +172,55 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- ---- A1: una sola vez abierta cada unidad -----------------------------------
-  -- Se bloquea la fila de la unidad para que dos transacciones simultáneas no
-  -- presten el mismo ejemplar.
-  PERFORM 1 FROM unidad WHERE codigo_unit = NEW.codigo FOR UPDATE;
+  -- BP006: lector inactivo
+  SELECT l.activo INTO v_lector_activo
+    FROM lector AS l
+   WHERE l.documento = NEW.id_lector;
 
-  IF EXISTS (SELECT 1
-               FROM prestamo p
+  IF NOT COALESCE(v_lector_activo, false) THEN
+    RAISE EXCEPTION 'El lector % está inactivo.', NEW.id_lector
+      USING ERRCODE = 'BP006';
+  END IF;
+
+  -- BP007: libro inactivo
+  SELECT b.activo INTO v_libro_activo
+    FROM unidad AS u
+    JOIN libro  AS b ON b.codigo = u.codigo_libro
+   WHERE u.codigo_unit = NEW.codigo;
+
+  IF NOT COALESCE(v_libro_activo, false) THEN
+    RAISE EXCEPTION 'El libro de la unidad % está inactivo.', NEW.codigo
+      USING ERRCODE = 'BP007';
+  END IF;
+
+  -- A1 (BP001): bloqueo por unidad con advisory lock
+  PERFORM pg_advisory_xact_lock(hashtext('biblioteca.unidad:' || NEW.codigo)::bigint);
+
+  IF EXISTS (SELECT 1 FROM prestamo AS p
               WHERE p.codigo = NEW.codigo
                 AND p.fecha_devolucion IS NULL
                 AND p.id_prestamo <> NEW.id_prestamo) THEN
-    RAISE EXCEPTION 'La unidad % ya tiene un préstamo abierto. Debe devolverse antes de prestarla de nuevo.', NEW.codigo
+    RAISE EXCEPTION 'La unidad % ya tiene un préstamo abierto.', NEW.codigo
       USING ERRCODE = 'BP001';
   END IF;
 
-  -- Se bloquea la fila del lector para que B1 no se supere con préstamos simultáneos.
-  PERFORM 1 FROM lector WHERE documento = NEW.id_lector FOR UPDATE;
+  -- Bloqueo por lector para que B1 no se rompa con préstamos simultáneos
+  PERFORM pg_advisory_xact_lock(hashtext('biblioteca.lector:' || NEW.id_lector::text)::bigint);
 
-  -- ---- B2: lector en mora -----------------------------------------------------
-  SELECT max(m.dias_mora)
-    INTO v_dias
-    FROM v_prestamo_en_mora m
+  -- B2 (BP003): lector con préstamo en mora
+  SELECT max(m.dias_mora) INTO v_dias
+    FROM v_prestamo_en_mora AS m
    WHERE m.id_lector   = NEW.id_lector
      AND m.id_prestamo <> NEW.id_prestamo;
 
   IF v_dias IS NOT NULL THEN
-    RAISE EXCEPTION 'El lector % tiene un préstamo en mora (% días). Debe ponerse al día antes de pedir otro.',
-      NEW.id_lector, v_dias
+    RAISE EXCEPTION 'El lector % tiene un préstamo en mora (% días).', NEW.id_lector, v_dias
       USING ERRCODE = 'BP003';
   END IF;
 
-  -- ---- B1: máximo de préstamos activos ----------------------------------------
-  SELECT count(*)
-    INTO v_activos
-    FROM prestamo p
+  -- B1 (BP002): máximo de préstamos activos
+  SELECT count(*) INTO v_activos
+    FROM prestamo AS p
    WHERE p.id_lector        = NEW.id_lector
      AND p.fecha_devolucion IS NULL
      AND p.id_prestamo     <> NEW.id_prestamo;
@@ -216,7 +231,7 @@ BEGIN
       USING ERRCODE = 'BP002';
   END IF;
 
-  RETURN NEW;   -- todas las reglas se cumplen: el INSERT/UPDATE continúa
+  RETURN NEW;
 END;
 $$;
 
@@ -233,34 +248,12 @@ EXECUTE FUNCTION validar_prestamo();
 COMMENT ON TRIGGER trg_validar_prestamo ON prestamo
   IS 'Hito 4: valida un préstamo antes de guardarlo (A1 unidad libre, B1 máx. 3 activos, B2 sin mora, B5 sin fechas futuras).';
 
--- definicion del proyecto, procedimiento de devolucion/cierre de prestamo
+-- Índice de apoyo: un ejemplar solo puede tener un préstamo abierto.
+-- Va aquí y no en 01, porque en la carga todos los préstamos entran abiertos.
+CREATE UNIQUE INDEX IF NOT EXISTS prestamo_una_unidad_abierta
+    ON biblioteca.prestamo (codigo) WHERE fecha_devolucion IS NULL;
 
-DROP PROCEDURE IF EXISTS registrar_devolucion(integer, integer);
-
-CREATE OR REPLACE FUNCTION registrar_devolucion(p_id_prestamo integer)
-RETURNS integer
-LANGUAGE plpgsql
-SET search_path = biblioteca
-AS $$
-DECLARE
-    v_fecha_esperada date;
-BEGIN
-    SELECT fecha_prestamo + plazo_prestamo_dias()
-      INTO v_fecha_esperada
-      FROM prestamo
-     WHERE id_prestamo = p_id_prestamo
-       AND fecha_devolucion IS NULL
-       FOR UPDATE;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'El préstamo % no existe o ya fue devuelto', p_id_prestamo
-            USING ERRCODE = 'BP005';
-    END IF;
-
-    UPDATE prestamo
-       SET fecha_devolucion = CURRENT_DATE
-     WHERE id_prestamo = p_id_prestamo;
-
-    RETURN GREATEST(CURRENT_DATE - v_fecha_esperada, 0);
-END;
-$$;
+-- El trigger corre como biblioteca_fn_owner y necesita llamar a esta función.
+-- Requiere que roles.sql ya haya creado el rol.
+REVOKE EXECUTE ON FUNCTION biblioteca.limite_prestamos_activos() FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION biblioteca.limite_prestamos_activos() TO biblioteca_fn_owner;
