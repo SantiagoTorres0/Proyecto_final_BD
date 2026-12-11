@@ -1,57 +1,183 @@
+# Colección de pruebas del Hito 5 (extensión REST Client de VS Code).
+#
+# Antes de correrla:
+#   1. Reconstruir la base con el flujo de scripts (01, 02, cargas, programacion.sql, roles.sql).
+#   2. Revisar las variables de abajo según el estado de la base (consultas de verificación).
+#   3. Cambiar @sufijo en cada corrida: el caso 15 crea una cuenta con ese nombre.
+#
+# Ejecutar en orden: los casos reutilizan tokens, el caso 1b compara con el caso 1,
+# y el préstamo del caso 4 se cierra en el 4b, después del caso 5.
+#
+# Rutas que son supuestos y deben coincidir con openapi.js:
+#   /devoluciones, /reportes/lectores-que-mas-leen, /reportes/avisos-mora, PATCH /cuentas/{id}
+#
+# En los casos de cuenta, "activa" es el nombre que usa el documento; la columna es "activo".
+
 @base = http://localhost:3000
+@sufijo = 01
+@docMora = 1000000003
+@docTresPrestamos = 1000000004
+@unidadMora = U-004-1
+@unidadTres = U-005-1
 
-# Variables REST:
-# - {{base}} identifica el servidor local.
-# - Los tokens extraídos de loginBiblio, loginLector, loginAuditor y loginAdmin
-#   autorizan los siguientes casos sin enviar usuario y contraseña cada vez.
-# Colección de pruebas del Hito 5.
-# Ejecutar en orden porque las pruebas de sesión reutilizan los tokens y
-# el préstamo válido deja la unidad ocupada para la prueba siguiente.
-
-### 1. Login fallido (401)
+### 1. Login fallido: usuario inexistente (401)
 POST {{base}}/login
 Content-Type: application/json
 
 {"usuario": "inexistente", "contrasena": "clave_incorrecta"}
 
-### 2. Login Bibliotecario
+> {%
+  client.global.set("errInexistente", JSON.stringify(response.body));
+  client.test("Usuario inexistente: 401", function() {
+    client.assert(response.status === 401, "Esperaba 401, llegó " + response.status);
+  });
+%}
+
+### 1b. Contraseña incorrecta con usuario existente (401, mismo cuerpo que el 1)
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "bib001", "contrasena": "clave_incorrecta"}
+
+> {%
+  client.test("Contraseña incorrecta: 401 con el mismo cuerpo", function() {
+    client.assert(response.status === 401, "Esperaba 401, llegó " + response.status);
+    client.assert(JSON.stringify(response.body) === client.global.get("errInexistente"),
+      "El cuerpo de error debe ser idéntico al de usuario inexistente");
+  });
+%}
+
+### 1c. Login sin credenciales (400)
+POST {{base}}/login
+Content-Type: application/json
+
+{}
+
+> {% client.test("Sin credenciales: 400", function() { client.assert(response.status === 400, "Esperaba 400, llegó " + response.status); }); %}
+
+### 2. Login Bibliotecario (200)
 # @name loginBiblio
 POST {{base}}/login
 Content-Type: application/json
 
 {"usuario": "bib001", "contrasena": "biblioteca2026"}
 
+> {%
+  client.test("Login bibliotecario: 200 con token", function() {
+    client.assert(response.status === 200, "Esperaba 200, llegó " + response.status);
+    client.assert(response.body.token, "Falta token en la respuesta");
+  });
+%}
+
 ###
 @tokenBiblio = {{loginBiblio.response.body.token}}
+
+### 2b. Sin token (401)
+GET {{base}}/libros
+
+> {% client.test("Sin token: 401", function() { client.assert(response.status === 401, "Esperaba 401, llegó " + response.status); }); %}
+
+### 2c. Token inválido (401)
+GET {{base}}/libros
+Authorization: Bearer token-inventado
+
+> {% client.test("Token inválido: 401", function() { client.assert(response.status === 401, "Esperaba 401, llegó " + response.status); }); %}
 
 ### 3. Consultar catálogo como bibliotecario (200)
 GET {{base}}/libros
 Authorization: Bearer {{tokenBiblio}}
 
+> {% client.test("Catálogo: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
 ### 4. Registrar préstamo válido (201)
+# @name prestamoValido
 POST {{base}}/prestamos
 Authorization: Bearer {{tokenBiblio}}
 Content-Type: application/json
 
-{"documento": 1000000001, "codigo_unit": "U-001-1"}
+{"documento": 1000000001, "codigo_unit": "U-001-1", "id_empleado": 5}
 
-### 5. Intentar prestar la misma unidad ya ocupada (422)
+> {%
+  client.test("Préstamo creado; id_empleado viene de la sesión", function() {
+    client.assert(response.status === 201, "Esperaba 201, llegó " + response.status);
+    client.assert(response.body.id_empleado === 1, "id_empleado debe ser 1 (sesión), no 5");
+  });
+%}
+
+### 5. Misma unidad ya ocupada (422, BP001)
 POST {{base}}/prestamos
 Authorization: Bearer {{tokenBiblio}}
 Content-Type: application/json
 
 {"documento": 1000000002, "codigo_unit": "U-001-1"}
 
-### 6. Intentar consultar reportes como bibliotecario (403)
+> {% client.test("Unidad ocupada: 422", function() { client.assert(response.status === 422, "Esperaba 422, llegó " + response.status); }); %}
+
+### 4b. Devolver el préstamo del caso 4 (200)
+# Va después del caso 5: la unidad tiene que seguir ocupada hasta entonces.
+POST {{base}}/devoluciones
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"id_prestamo": {{prestamoValido.response.body.id_prestamo}}}
+
+> {% client.test("Devolución registrada: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 5b. Préstamo a lector con mora (422, BP003)
+POST {{base}}/prestamos
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"documento": {{docMora}}, "codigo_unit": "{{unidadMora}}"}
+
+> {% client.test("Lector con mora: 422", function() { client.assert(response.status === 422, "Esperaba 422, llegó " + response.status); }); %}
+
+### 5c. Préstamo a lector con tres préstamos activos (422, BP002)
+POST {{base}}/prestamos
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"documento": {{docTresPrestamos}}, "codigo_unit": "{{unidadTres}}"}
+
+> {% client.test("Lector con 3 activos: 422", function() { client.assert(response.status === 422, "Esperaba 422, llegó " + response.status); }); %}
+
+### 5d. Devolución de un préstamo inexistente (422, BP005)
+POST {{base}}/devoluciones
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"id_prestamo": 999999}
+
+> {% client.test("Devolución inexistente: 422", function() { client.assert(response.status === 422, "Esperaba 422, llegó " + response.status); }); %}
+
+### 5e. Bibliotecario modifica un libro (200)
+PATCH {{base}}/libros/1
+Authorization: Bearer {{tokenBiblio}}
+Content-Type: application/json
+
+{"titulo": "Título actualizado por prueba"}
+
+> {% client.test("Modificar libro: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 6. Bibliotecario intenta leer reportes (403)
 GET {{base}}/reportes/morosos
 Authorization: Bearer {{tokenBiblio}}
 
-### 7. Login Lector
+> {% client.test("Bibliotecario sin reportes: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 7. Login Lector (200)
 # @name loginLector
 POST {{base}}/login
 Content-Type: application/json
 
 {"usuario": "mariana.gomez@correo-ejemplo.edu.co", "contrasena": "biblioteca2026"}
+
+> {%
+  client.test("Login lector: 200 con token", function() {
+    client.assert(response.status === 200, "Esperaba 200, llegó " + response.status);
+    client.assert(response.body.token, "Falta token en la respuesta");
+  });
+%}
 
 ###
 @tokenLector = {{loginLector.response.body.token}}
@@ -60,37 +186,108 @@ Content-Type: application/json
 GET {{base}}/mis-prestamos
 Authorization: Bearer {{tokenLector}}
 
-### 9. Intentar crear un libro como lector (403)
+> {% client.test("Historial propio: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 8b. Lector intenta registrar un préstamo (403)
+POST {{base}}/prestamos
+Authorization: Bearer {{tokenLector}}
+Content-Type: application/json
+
+{"documento": 1000000001, "codigo_unit": "U-002-1"}
+
+> {% client.test("Lector no presta: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 8c. Lector pide historial de otro lector (200, solo ve el suyo)
+# Revisar en la respuesta que no aparece ningún préstamo del documento 1000000002.
+GET {{base}}/mis-prestamos?documento=1000000002
+Authorization: Bearer {{tokenLector}}
+
+> {% client.test("Parámetro documento ajeno ignorado: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 8d. Lector consulta reporte agregado (403)
+GET {{base}}/reportes/top-libros
+Authorization: Bearer {{tokenLector}}
+
+> {% client.test("Lector sin reportes: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 9. Lector intenta crear un libro (403)
 POST {{base}}/libros
 Authorization: Bearer {{tokenLector}}
 Content-Type: application/json
 
 {"codigo": 888, "isbn": "9780000000888", "titulo": "Intento", "edicion": "1", "id_genero": 1, "id_editorial": 1}
 
-### 10. Login Auditor
+> {% client.test("Lector no crea libros: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 10. Login Auditor (200)
 # @name loginAuditor
 POST {{base}}/login
 Content-Type: application/json
 
-{"usuario": "audit001", "contrasena": "biblioteca2026"}
+{"usuario": "auditor", "contrasena": "biblioteca2026"}
+
+> {%
+  client.test("Login auditor: 200 con token", function() {
+    client.assert(response.status === 200, "Esperaba 200, llegó " + response.status);
+    client.assert(response.body.token, "Falta token en la respuesta");
+  });
+%}
 
 ###
 @tokenAuditor = {{loginAuditor.response.body.token}}
 
-### 11. Consultar reporte válido como auditor (200)
+### 11. Auditor consulta top-libros (200)
 GET {{base}}/reportes/top-libros
 Authorization: Bearer {{tokenAuditor}}
 
-### 12. Consultar reporte inexistente / fuera de lista blanca (404)
+> {% client.test("Reporte top-libros: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 11b. Auditor consulta lectores que más leen (200)
+GET {{base}}/reportes/lectores-que-mas-leen
+Authorization: Bearer {{tokenAuditor}}
+
+> {% client.test("Reporte lectores: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 11c. Auditor consulta morosos (200)
+GET {{base}}/reportes/morosos
+Authorization: Bearer {{tokenAuditor}}
+
+> {% client.test("Reporte morosos: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 11d. Auditor consulta avisos de mora (200)
+GET {{base}}/reportes/avisos-mora
+Authorization: Bearer {{tokenAuditor}}
+
+> {% client.test("Reporte avisos: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 11e. Auditor intenta modificar un libro (403)
+PATCH {{base}}/libros/1
+Authorization: Bearer {{tokenAuditor}}
+Content-Type: application/json
+
+{"titulo": "Intento de auditor"}
+
+> {% client.test("Auditor no modifica: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 12. Reporte fuera de la lista blanca (404)
 GET {{base}}/reportes/cuenta_usuario
 Authorization: Bearer {{tokenAuditor}}
 
-### 13. Login Administrador
+> {% client.test("Reporte inexistente: 404", function() { client.assert(response.status === 404, "Esperaba 404, llegó " + response.status); }); %}
+
+### 13. Login Administrador (200)
 # @name loginAdmin
 POST {{base}}/login
 Content-Type: application/json
 
-{"usuario": "admin001", "contrasena": "biblioteca2026"}
+{"usuario": "admin", "contrasena": "biblioteca2026"}
+
+> {%
+  client.test("Login administrador: 200 con token", function() {
+    client.assert(response.status === 200, "Esperaba 200, llegó " + response.status);
+    client.assert(response.body.token, "Falta token en la respuesta");
+  });
+%}
 
 ###
 @tokenAdmin = {{loginAdmin.response.body.token}}
@@ -100,11 +297,71 @@ POST {{base}}/cuentas
 Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
-{"usuario": "nuevo_biblio", "contrasena": "123", "nombre": "Nuevo"}
+{"usuario": "nuevo_biblio_corto", "contrasena": "123", "nombre": "Nuevo"}
+
+> {% client.test("Contraseña corta: 400", function() { client.assert(response.status === 400, "Esperaba 400, llegó " + response.status); }); %}
 
 ### 15. Crear cuenta de bibliotecario válida (201)
+# @name crearBiblio
 POST {{base}}/cuentas
 Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
-{"usuario": "nuevo_biblio", "contrasena": "clave_segura_2026", "nombre": "Nuevo Bibliotecario"}
+{"usuario": "nuevo_biblio_{{sufijo}}", "contrasena": "clave_segura_2026", "nombre": "Nuevo Bibliotecario"}
+
+> {%
+  client.test("Cuenta creada: 201 con id_cuenta", function() {
+    client.assert(response.status === 201, "Esperaba 201, llegó " + response.status);
+    client.assert(response.body.id_cuenta, "La respuesta debe incluir id_cuenta");
+  });
+%}
+
+### 15b. Login del bibliotecario nuevo (200)
+# @name loginNuevo
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "nuevo_biblio_{{sufijo}}", "contrasena": "clave_segura_2026"}
+
+> {% client.test("Login bibliotecario nuevo: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+###
+@tokenNuevo = {{loginNuevo.response.body.token}}
+
+### 15c. Administrador intenta leer reportes (403)
+GET {{base}}/reportes/morosos
+Authorization: Bearer {{tokenAdmin}}
+
+> {% client.test("Administrador sin reportes: 403", function() { client.assert(response.status === 403, "Esperaba 403, llegó " + response.status); }); %}
+
+### 15d. Usuario duplicado (409)
+POST {{base}}/cuentas
+Authorization: Bearer {{tokenAdmin}}
+Content-Type: application/json
+
+{"usuario": "bib001", "contrasena": "clave_segura_2026", "nombre": "Duplicado"}
+
+> {% client.test("Usuario duplicado: 409", function() { client.assert(response.status === 409, "Esperaba 409, llegó " + response.status); }); %}
+
+### 16. Admin desactiva el bibliotecario nuevo (200)
+PATCH {{base}}/cuentas/{{crearBiblio.response.body.id_cuenta}}
+Authorization: Bearer {{tokenAdmin}}
+Content-Type: application/json
+
+{"activa": false}
+
+> {% client.test("Desactivar cuenta: 200", function() { client.assert(response.status === 200, "Esperaba 200, llegó " + response.status); }); %}
+
+### 17. Login del bibliotecario desactivado (401)
+POST {{base}}/login
+Content-Type: application/json
+
+{"usuario": "nuevo_biblio_{{sufijo}}", "contrasena": "clave_segura_2026"}
+
+> {% client.test("Cuenta desactivada no entra: 401", function() { client.assert(response.status === 401, "Esperaba 401, llegó " + response.status); }); %}
+
+### 18. Token emitido antes de desactivar ya no sirve (401)
+GET {{base}}/libros
+Authorization: Bearer {{tokenNuevo}}
+
+> {% client.test("Sesión previa invalidada: 401", function() { client.assert(response.status === 401, "Esperaba 401, llegó " + response.status); }); %}
