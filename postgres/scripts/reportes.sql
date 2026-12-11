@@ -1,3 +1,10 @@
+-- =============================================================================
+-- reportes.sql — Consultas de resultados solicitados por el proyecto
+-- =============================================================================
+-- Estas consultas son portables a psql y muestran los principales indicadores.
+-- Cada bloque cambia el search_path y mantiene separado el objetivo del reporte.
+-- =============================================================================
+
 -- TOP 20 LIBROS MAS LEIDOS
 -- Se usa COUNT(*) para contar todas las veces que un libro ha sido prestado y presumiblemente leido, ya sea en estado de prestado, mora o devuelto
 -- Agrupamos por libro en vez de unidad, asi si se presta 2 veces el Quijote edicion 1 y 18 veces el Quijote edicion 2, se cuentan 20 en total, en vez de contarse por unidad/edicion
