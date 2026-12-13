@@ -1,8 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
-import { requiere } from '../auth.js';
+import { requiere, purgarSesionesDe } from '../auth.js';
 
 export const rutasLectores = Router();
+
+const texto = (v) => typeof v === 'string' && v.trim() !== '';
+const soloDigitos = (v, min, max) => new RegExp(`^\\d{${min},${max}}$`).test(String(v ?? ''));
 
 /**
  * @openapi
@@ -12,15 +15,15 @@ export const rutasLectores = Router();
  *     summary: Listar lectores registrados (solo bibliotecario)
  *     security: [{ bearerAuth: [] }]
  *     responses:
- *       200: { description: Lista de lectores }
+ *       200: { description: "Lista de lectores con indicador de mora" }
  */
 rutasLectores.get('/lectores', requiere('bibliotecario'), async (req, res) => {
   const { rows } = await req.db.query(
-    // Incluye mora calculada sin cambiar tablas ni exponer credenciales.
-    `SELECT l.documento, l.nombre, l.correo, l.telefono,
-            EXISTS (SELECT 1 FROM biblioteca.v_prestamo_en_mora m WHERE m.id_lector = l.documento) AS en_mora
-     FROM biblioteca.lector l
-     ORDER BY l.nombre`
+    `SELECT l.documento, l.nombre, l.correo, l.telefono, l.activo,
+            EXISTS (SELECT 1 FROM biblioteca.v_prestamo_en_mora m
+                     WHERE m.id_lector = l.documento) AS en_mora
+       FROM biblioteca.lector l
+      ORDER BY l.nombre`
   );
   res.json(rows);
 });
@@ -47,19 +50,27 @@ rutasLectores.get('/lectores', requiere('bibliotecario'), async (req, res) => {
  *               correo: { type: string, example: "laura@ejemplo.edu.co" }
  *               telefono: { type: string, example: "3001234567" }
  *     responses:
- *       201: { description: Lector y cuenta creados }
- *       400: { description: Contraseña débil o datos inválidos }
- *       409: { description: Documento, usuario o correo duplicado }
+ *       201: { description: "Lector y cuenta creados" }
+ *       400: { description: "Datos inválidos o contraseña menor a 8 caracteres" }
+ *       409: { description: "Documento, usuario o correo duplicado" }
  */
 rutasLectores.post('/lectores', requiere('bibliotecario'), async (req, res) => {
   const { documento, usuario, contrasena, nombre, correo, telefono } = req.body ?? {};
-  // La API rechaza contraseñas cortas antes de generar el hash.
-  if (!contrasena || String(contrasena).length < 8) {
+
+  if (!soloDigitos(documento, 6, 15)) {
+    return res.status(400).json({ error: 'El documento debe tener entre 6 y 15 dígitos' });
+  }
+  if (!texto(usuario) || !texto(nombre) || !texto(correo)) {
+    return res.status(400).json({ error: 'Se requieren usuario, nombre y correo' });
+  }
+  if (!soloDigitos(telefono, 7, 15)) {
+    return res.status(400).json({ error: 'El teléfono debe tener entre 7 y 15 dígitos' });
+  }
+  if (typeof contrasena !== 'string' || contrasena.length < 8) {
     return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
   }
 
-  const hash = await bcrypt.hash(String(contrasena), 10);
-  // Pasa el hash y el bibliotecario creador a una rutina con SQL seguro.
+  const hash = await bcrypt.hash(contrasena, 10);
   const { rows } = await req.db.query(
     'SELECT biblioteca.crear_cuenta_lector(NULL, $1, $2, $3, $4, $5, $6, $7) AS id_cuenta',
     [documento, usuario, hash, nombre, correo, telefono, req.sesion.id_cuenta]
@@ -78,9 +89,9 @@ rutasLectores.post('/lectores', requiere('bibliotecario'), async (req, res) => {
 /**
  * @openapi
  * /lectores/{documento}:
- *   put:
+ *   patch:
  *     tags: [Lectores]
- *     summary: Actualizar datos de contacto de un lector (solo bibliotecario)
+ *     summary: Actualizar datos de contacto o dar de baja a un lector (solo bibliotecario)
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -93,25 +104,73 @@ rutasLectores.post('/lectores', requiere('bibliotecario'), async (req, res) => {
  *         application/json:
  *           schema:
  *             type: object
- *             required: [nombre, correo, telefono]
  *             properties:
  *               nombre: { type: string }
  *               correo: { type: string }
  *               telefono: { type: string }
+ *               activo: { type: boolean, description: "Solo se admite false" }
  *     responses:
- *       200: { description: Lector actualizado }
- *       404: { description: Lector no encontrado }
+ *       200: { description: "Lector actualizado" }
+ *       400: { description: "Datos no válidos o reactivación no soportada" }
+ *       404: { description: "Lector no encontrado" }
+ *       409: { description: "Correo duplicado" }
  */
-rutasLectores.put('/lectores/:documento', requiere('bibliotecario'), async (req, res) => {
-  const { nombre, correo, telefono } = req.body ?? {};
-  // RETURNING permite confirmar qué fila fue modificada y responderla al cliente.
+rutasLectores.patch('/lectores/:documento', requiere('bibliotecario'), async (req, res) => {
+  const documento = req.params.documento;
+  const { nombre, correo, telefono, activo } = req.body ?? {};
+
+  if (!soloDigitos(documento, 6, 15)) {
+    return res.status(400).json({ error: 'El documento debe tener entre 6 y 15 dígitos' });
+  }
+  if (nombre === undefined && correo === undefined && telefono === undefined && activo === undefined) {
+    return res.status(400).json({ error: 'Indique nombre, correo, telefono o activo' });
+  }
+  if ((nombre !== undefined && !texto(nombre)) || (correo !== undefined && !texto(correo))) {
+    return res.status(400).json({ error: 'nombre y correo no pueden estar vacíos' });
+  }
+  if (telefono !== undefined && !soloDigitos(telefono, 7, 15)) {
+    return res.status(400).json({ error: 'El teléfono debe tener entre 7 y 15 dígitos' });
+  }
+  // La base solo sabe desactivar; reactivar no está disponible.
+  if (activo !== undefined && activo !== false) {
+    return res.status(400).json({ error: 'Solo se admite "activo": false; reactivar no está disponible' });
+  }
+
+  if (nombre !== undefined || correo !== undefined || telefono !== undefined) {
+    // COALESCE conserva el valor actual de los campos que no llegan en la petición.
+    const { rows } = await req.db.query(
+      `UPDATE biblioteca.lector
+          SET nombre   = COALESCE($2, nombre),
+              correo   = COALESCE($3, correo),
+              telefono = COALESCE($4, telefono)
+        WHERE documento = $1
+        RETURNING documento`,
+      [documento, nombre ?? null, correo ?? null, telefono ?? null]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Lector no encontrado' });
+    }
+  }
+
+  if (activo === false) {
+    const { rows } = await req.db.query(
+      'SELECT id_cuenta FROM biblioteca.lector WHERE documento = $1',
+      [documento]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Lector no encontrado' });
+    }
+    await req.db.query('SELECT biblioteca.desactivar_lector($1)', [documento]);
+    // Las sesiones abiertas de ese lector dejan de valer de inmediato.
+    purgarSesionesDe(rows[0].id_cuenta);
+  }
+
   const { rows } = await req.db.query(
-    `UPDATE biblioteca.lector
-     SET nombre = $2, correo = $3, telefono = $4
-     WHERE documento = $1
-     RETURNING documento, nombre, correo, telefono`,
-    [req.params.documento, nombre, correo, telefono]
+    'SELECT documento, nombre, correo, telefono, activo FROM biblioteca.lector WHERE documento = $1',
+    [documento]
   );
-  if (rows.length === 0) return res.status(404).json({ error: 'Lector no encontrado' });
+  if (rows.length === 0) {
+    return res.status(404).json({ error: 'Lector no encontrado' });
+  }
   res.json(rows[0]);
 });

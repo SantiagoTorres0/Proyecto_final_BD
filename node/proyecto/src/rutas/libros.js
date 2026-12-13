@@ -3,34 +3,39 @@ import { requiere } from '../auth.js';
 
 export const rutasLibros = Router();
 
+const texto = (v) => typeof v === 'string' && v.trim() !== '';
+// Escapa los comodines de LIKE para que la búsqueda del usuario se trate como texto literal.
+const escaparLike = (s) => s.replace(/[\\%_]/g, '\\$&');
+
 /**
  * @openapi
  * /libros:
  *   get:
  *     tags: [Libros]
- *     summary: Consultar catálogo de libros
+ *     summary: Consultar catálogo de libros activos
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: query
  *         name: q
  *         schema: { type: string }
+ *         description: Texto a buscar en título, autores o ISBN exacto
  *     responses:
- *       200: { description: Lista de libros del catálogo }
+ *       200: { description: "Lista de libros del catálogo" }
  */
 rutasLibros.get('/libros', requiere('lector', 'bibliotecario'), async (req, res) => {
-  const q = (req.query.q ?? '').trim();
-  // Sin búsqueda se usa una consulta simple; con búsqueda se parametrizan los comodines.
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!q) {
     const { rows } = await req.db.query('SELECT * FROM biblioteca.catalogo_libros ORDER BY titulo');
     return res.json(rows);
   }
+
   const { rows } = await req.db.query(
     `SELECT * FROM biblioteca.catalogo_libros
-     WHERE titulo ILIKE $1 OR isbn = $2 OR EXISTS (
-       SELECT 1 FROM unnest(autores) AS a WHERE a ILIKE $1
-     )
-     ORDER BY titulo`,
-    [`%${q}%`, q]
+      WHERE titulo ILIKE $1
+         OR isbn = $2
+         OR EXISTS (SELECT 1 FROM unnest(autores) AS a WHERE a ILIKE $1)
+      ORDER BY titulo`,
+    [`%${escaparLike(q)}%`, q]
   );
   res.json(rows);
 });
@@ -40,7 +45,7 @@ rutasLibros.get('/libros', requiere('lector', 'bibliotecario'), async (req, res)
  * /libros/{codigo}:
  *   get:
  *     tags: [Libros]
- *     summary: Obtener un libro por su código
+ *     summary: Obtener un libro activo por su código
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -48,16 +53,17 @@ rutasLibros.get('/libros', requiere('lector', 'bibliotecario'), async (req, res)
  *         required: true
  *         schema: { type: integer }
  *     responses:
- *       200: { description: Detalle del libro }
- *       404: { description: Libro no encontrado }
+ *       200: { description: "Detalle del libro" }
+ *       404: { description: "Libro no encontrado" }
  */
 rutasLibros.get('/libros/:codigo', requiere('lector', 'bibliotecario'), async (req, res) => {
-  // El código de ruta se pasa como parámetro y nunca se concatena al SQL.
   const { rows } = await req.db.query(
     'SELECT * FROM biblioteca.catalogo_libros WHERE codigo = $1',
     [req.params.codigo]
   );
-  if (rows.length === 0) return res.status(404).json({ error: 'Libro no encontrado' });
+  if (rows.length === 0) {
+    return res.status(404).json({ error: 'Libro no encontrado' });
+  }
   res.json(rows[0]);
 });
 
@@ -74,25 +80,37 @@ rutasLibros.get('/libros/:codigo', requiere('lector', 'bibliotecario'), async (r
  *         application/json:
  *           schema:
  *             type: object
- *             required: [codigo, isbn, titulo, edicion, id_genero, id_editorial]
+ *             required: [isbn, titulo, edicion, id_genero, id_editorial]
  *             properties:
- *               codigo: { type: integer, example: 999 }
  *               isbn: { type: string, example: "9780000000999" }
  *               titulo: { type: string, example: "Pedro Páramo" }
  *               edicion: { type: string, example: "1ra" }
  *               id_genero: { type: integer, example: 1 }
  *               id_editorial: { type: integer, example: 1 }
  *     responses:
- *       201: { description: Libro creado }
- *       409: { description: Código o ISBN duplicado }
+ *       201: { description: "Libro creado; el código se deriva del ISBN" }
+ *       400: { description: "ISBN o datos no válidos" }
+ *       409: { description: "Código o ISBN duplicado" }
  */
 rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
-  const { codigo, isbn, titulo, edicion, id_genero, id_editorial } = req.body ?? {};
-  // INSERT parametrizado evita inyección y devuelve la fila creada.
+  const { isbn, titulo, edicion, id_genero, id_editorial } = req.body ?? {};
+
+  if (typeof isbn !== 'string' || !/^\d{13}$/.test(isbn)) {
+    return res.status(400).json({ error: 'El ISBN debe tener 13 dígitos' });
+  }
+  if (!texto(titulo) || !texto(edicion)) {
+    return res.status(400).json({ error: 'Se requieren titulo y edicion' });
+  }
+  if (!Number.isInteger(id_genero) || !Number.isInteger(id_editorial)) {
+    return res.status(400).json({ error: 'id_genero e id_editorial deben ser enteros' });
+  }
+
+  // El código sale del ISBN (últimos 9 dígitos como entero), igual que en la carga.
+  const codigo = Number(isbn.slice(-9));
   const { rows } = await req.db.query(
     `INSERT INTO biblioteca.libro (codigo, isbn, titulo, edicion, id_genero, id_editorial)
      VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial`,
+     RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
     [codigo, isbn, titulo, edicion, id_genero, id_editorial]
   );
   res.status(201).json(rows[0]);
@@ -101,9 +119,9 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
 /**
  * @openapi
  * /libros/{codigo}:
- *   put:
+ *   patch:
  *     tags: [Libros]
- *     summary: Actualizar datos de un libro (solo bibliotecario)
+ *     summary: Actualizar datos de un libro o darlo de baja (solo bibliotecario)
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -116,26 +134,57 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
  *         application/json:
  *           schema:
  *             type: object
- *             required: [titulo, edicion, id_genero, id_editorial]
  *             properties:
  *               titulo: { type: string }
  *               edicion: { type: string }
  *               id_genero: { type: integer }
  *               id_editorial: { type: integer }
+ *               activo: { type: boolean, description: "Solo se admite false" }
  *     responses:
- *       200: { description: Libro actualizado }
- *       404: { description: Libro no encontrado }
+ *       200: { description: "Libro actualizado" }
+ *       400: { description: "Datos no válidos o reactivación no soportada" }
+ *       404: { description: "Libro no encontrado" }
  */
-rutasLibros.put('/libros/:codigo', requiere('bibliotecario'), async (req, res) => {
-  const { titulo, edicion, id_genero, id_editorial } = req.body ?? {};
-  // UPDATE con RETURNING distingue actualización exitosa de código inexistente.
+rutasLibros.patch('/libros/:codigo', requiere('bibliotecario'), async (req, res) => {
+  const { titulo, edicion, id_genero, id_editorial, activo } = req.body ?? {};
+
+  // Lista blanca: codigo e isbn no se pueden cambiar.
+  if (titulo === undefined && edicion === undefined && id_genero === undefined
+      && id_editorial === undefined && activo === undefined) {
+    return res.status(400).json({ error: 'Indique al menos un campo a modificar' });
+  }
+  if ((titulo !== undefined && !texto(titulo)) || (edicion !== undefined && !texto(edicion))) {
+    return res.status(400).json({ error: 'titulo y edicion no pueden estar vacíos' });
+  }
+  if ((id_genero !== undefined && !Number.isInteger(id_genero))
+      || (id_editorial !== undefined && !Number.isInteger(id_editorial))) {
+    return res.status(400).json({ error: 'id_genero e id_editorial deben ser enteros' });
+  }
+  if (activo !== undefined && activo !== false) {
+    return res.status(400).json({ error: 'Solo se admite "activo": false; reactivar no está disponible' });
+  }
+
+  // COALESCE conserva el valor actual de los campos que no llegan en la petición.
   const { rows } = await req.db.query(
     `UPDATE biblioteca.libro
-     SET titulo = $2, edicion = $3, id_genero = $4, id_editorial = $5
-     WHERE codigo = $1
-     RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial`,
-    [req.params.codigo, titulo, edicion, id_genero, id_editorial]
+        SET titulo       = COALESCE($2, titulo),
+            edicion      = COALESCE($3, edicion),
+            id_genero    = COALESCE($4, id_genero),
+            id_editorial = COALESCE($5, id_editorial),
+            activo       = COALESCE($6, activo)
+      WHERE codigo = $1
+      RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
+    [
+      req.params.codigo,
+      titulo ?? null,
+      edicion ?? null,
+      id_genero ?? null,
+      id_editorial ?? null,
+      activo ?? null,
+    ]
   );
-  if (rows.length === 0) return res.status(404).json({ error: 'Libro no encontrado' });
+  if (rows.length === 0) {
+    return res.status(404).json({ error: 'Libro no encontrado' });
+  }
   res.json(rows[0]);
 });
