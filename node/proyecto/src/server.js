@@ -13,9 +13,21 @@ try {
   process.exit(1);
 }
 
-const servidor = app.listen(PUERTO, () => {
+const servidor = app.listen(PUERTO, (err) => {
+  if (err) return fallar(err);
   console.log(`API en http://localhost:${PUERTO} · documentación en http://localhost:${PUERTO}/docs`);
 });
+
+// Por si el error llega como evento y no como argumento del callback.
+servidor.on('error', fallar);
+
+function fallar(err) {
+  const motivo = err.code === 'EADDRINUSE'
+    ? `el puerto ${PUERTO} ya está en uso (revisa con: sudo ss -ltnp | grep ${PUERTO})`
+    : err.message;
+  console.error(`No se pudo arrancar la API: ${motivo}`);
+  process.exit(1);
+}
 
 // Al detener el proceso: primero se dejan de aceptar peticiones y después se cierran los pools.
 async function apagar() {

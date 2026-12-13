@@ -11,6 +11,14 @@ pgadmin/data/*
 node/proyecto/*
 !node/proyecto/.gitkeep
 !node/proyecto/README.md
+!node/proyecto/.env.example
+!node/proyecto/package.json
+!node/proyecto/package-lock.json
+!node/proyecto/pruebas.http
+!node/proyecto/src/
+!node/proyecto/src/**
+!node/proyecto/public/
+!node/proyecto/public/**
 
 # Variables de entorno locales (si el estudiante personalizó credenciales/puertos).
 .env

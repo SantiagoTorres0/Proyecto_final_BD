@@ -72,25 +72,20 @@ services:
     container_name: curso_node
     restart: unless-stopped
     working_dir: /usr/src/app
+    # Datos de conexión y contraseñas de cada rol, desde el .env del proyecto.
+    # El superusuario no entra en este contenedor.
+    env_file:
+      - ./node/proyecto/.env
     environment:
       PORT: ${NODE_PORT:-3000}
-      # Variables estándar de libpq: la librería `pg` las lee solas con
-      # `new Pool()` sin necesidad de pasarle credenciales en el código.
-      PGHOST: postgres
-      PGPORT: 5432
-      PGUSER: ${POSTGRES_USER:-curso}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-curso}
-      PGDATABASE: ${POSTGRES_DB:-curso}
-      DATABASE_URL: postgres://${POSTGRES_USER:-curso}:${POSTGRES_PASSWORD:-curso}@postgres:5432/${POSTGRES_DB:-curso}
+      # Sobrescribe DB_HOST=localhost del .env: dentro de Docker la base es el servicio "postgres".
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-curso}
     ports:
       - "${NODE_PORT:-3000}:${NODE_PORT:-3000}"
     volumes:
-      # El proyecto Node.js de la práctica/proyecto en curso. Se reemplaza el
-      # contenido de esta carpeta cada vez que se cambia de práctica.
       - ./node/proyecto:/usr/src/app
-      # node_modules vive en un volumen aparte (no en el host) para no
-      # mezclar binarios nativos compilados en Linux con los del sistema
-      # operativo del estudiante, y para que "npm install" no sea lentísimo.
       - node_modules:/usr/src/app/node_modules
       - ./node/docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro
     entrypoint: ["sh", "/usr/local/bin/docker-entrypoint.sh"]
