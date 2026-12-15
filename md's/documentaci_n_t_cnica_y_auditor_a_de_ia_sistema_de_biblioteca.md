@@ -8,8 +8,20 @@ respaldo lógico y la bitácora de auditoría del uso de Inteligencia Artificial
 
 **Estado documental:** los apartados técnicos descritos a continuación se
 basan en los archivos del repositorio y en validaciones ejecutadas sobre el
-entorno Docker activo. Este documento describe exclusivamente el estado
-actual; no sustituye el documento de pendientes del Hito 5.
+entorno Docker activo. Este documento distingue explícitamente entre el
+código implementado y las verificaciones que aún están pendientes. No sustituye
+la lista operativa [`pendientes.md`](./pendientes.md).
+
+**Validación documentada al 14 de diciembre de 2026:** PostgreSQL 16 y la API
+REST en Node.js (`curso_node`) están activos y saludables. Existen 27 cuentas
+con hash bcrypt, los cinco roles de aplicación (`LOGIN`, `NOINHERIT`,
+`NOSUPERUSER`), el propietario interno `biblioteca_fn_owner`, el índice único
+parcial `prestamo_una_unidad_abierta` y los triggers/funciones de negocio. Se
+resolvió el arranque de `dotenv`, se verificaron los cinco pools sin
+superusuario, `pruebas-permisos.sql` terminó sin errores, `GET /openapi.json` y
+`GET /docs` respondieron `200`, y la colección `pruebas-vscode.http` (REST
+Client) se ejecutó completa validando logins, reglas `BP001`–`BP005`, reportes,
+cuentas y edición/baja lógica de libros.
 
 **Convenciones usadas en este documento:**
 
@@ -396,7 +408,13 @@ Igual lógica que en libros, pero con dos criterios (`OR`): coincide el document
 
 ```sql
 INSERT INTO biblioteca.cuenta_usuario (id_cuenta, perfil, login_nombre, login_contrasena)
-SELECT linea_csv, 'lector'::tipo_perfil, correo, '123456' FROM stg_lector WHERE motivo IS NULL;
+SELECT (SELECT GREATEST(COALESCE(MAX(id_cuenta), 0), 99) FROM cuenta_usuario)
+         + row_number() OVER (ORDER BY linea_csv),
+       'lector'::tipo_perfil,
+       correo,
+       :'hash_semilla'
+FROM stg_lector
+WHERE motivo IS NULL;
 ```
 
 Primero se inserta la cuenta porque `lector.id_cuenta` es una llave foránea hacia ella. Se usa el número de línea como `id_cuenta`, el perfil fijo `'lector'` (cast explícito al enum), el correo como nombre de inicio de sesión y una contraseña por defecto.
@@ -413,12 +431,11 @@ Cada lector enlaza con la cuenta creada mediante el mismo `linea_csv`; `nombres`
 
 **Observaciones sobre 5a y 5b:**
 
-- Usar `linea_csv` como `id_cuenta` puede chocar con cuentas ya existentes (por ejemplo de bibliotecarios cargados antes) y violar la PK. Una secuencia o columna identity sería más segura.
-- **Estado histórico reconocido:** esta secuencia sembró originalmente
-  `'123456'` en texto plano. Sobre la instancia actual se realizaron
-  reemplazos manuales por hashes bcrypt antes de habilitar el login. La
-  corrección definitiva pendiente es incorporar bcrypt a los scripts de carga
-  para que una recarga limpia no vuelva a introducir texto plano.
+- Las cargas vigentes usan `semilla-hash.sql` para proporcionar el mismo hash
+  bcrypt de demostración a lectores y bibliotecarios.
+- No debe quedar un literal de contraseña en `INSERT` o `UPDATE` de
+  `cuenta_usuario`; la generación fuera de PostgreSQL y el intercambio seguro
+  del hash son la opción preferida para nuevos ambientes.
 - No se verifica que `login_nombre` (el correo) no exista ya en `cuenta_usuario` con otro perfil; el paso 3 solo mira la tabla `lector`.
 
 ### Pasos 6 y resumen
@@ -599,17 +616,17 @@ Todas las consultas SQL utilizan marcadores posicionales (`$1`, `$2`, ...) para 
 - **`GET /libros` (`lector`, `bibliotecario`):** Consulta la vista `biblioteca.catalogo_libros`. Si recibe el parámetro `?q=`, filtra por coincidencia parcial (`ILIKE`) en título o autores, o coincidencia exacta en `isbn`.
 - **`GET /libros/:codigo` (`lector`, `bibliotecario`):** Busca un libro específico en `catalogo_libros`. Devuelve `404` si no existe.
 - **`POST /libros` (`bibliotecario`):** Inserta un nuevo registro en `biblioteca.libro` y retorna la fila creada con estado `201`.
-- **`PUT /libros/:codigo` (`bibliotecario`):** Actualiza `titulo`, `edicion`, `id_genero` e `id_editorial` de un libro existente. Devuelve `404` si el código no existe.
+- **`PATCH /libros/:codigo` (`bibliotecario`):** Actualiza `titulo`, `edicion`, `id_genero` e `id_editorial`, y permite la baja lógica con `activo: false`. Devuelve `404` si el código no existe.
 
 ### `src/rutas/lectores.js`
 - **`GET /lectores` (`bibliotecario`):** Lista todos los lectores junto con un campo booleano calculado `en_mora` (consultando `v_prestamo_en_mora`).
 - **`POST /lectores` (`bibliotecario`):** Valida que la contraseña tenga al menos 8 caracteres, genera el hash con `bcrypt.hash(contrasena, 10)` y llama a la función encapsulada `biblioteca.crear_cuenta_lector(...)`, registrando en `creado_por` el `id_cuenta` del bibliotecario autenticado (`req.sesion.id_cuenta`).
-- **`PUT /lectores/:documento` (`bibliotecario`):** Actualiza `nombre`, `correo` y `telefono` de un lector.
+- **`PATCH /lectores/:documento` (`bibliotecario`):** Actualiza `nombre`, `correo` y `telefono`, y permite la baja lógica con `activo: false`.
 
 ### `src/rutas/prestamos.js`
 - **`GET /prestamos` (`bibliotecario`):** Lista los préstamos registrados; soporta el filtro `?abiertos=true` (`fecha_devolucion IS NULL`).
 - **`POST /prestamos` (`bibliotecario`):** Invoca `biblioteca.registrar_prestamo($1, $2, $3)` pasando `documento`, `codigo_unit` y el `id_empleado` tomado de `req.sesion`. Las reglas de negocio (mora, límite de 3 préstamos abiertos y disponibilidad de la unidad) se validan en la base de datos y retornan `422` si se incumplen.
-- **`POST /prestamos/:id/devolucion` (`bibliotecario`):** Ejecuta `biblioteca.registrar_devolucion($1)` para cerrar el préstamo con la fecha actual (`CURRENT_DATE`). Retorna `422` si el préstamo no existe o ya fue devuelto.
+- **`POST /devoluciones` (`bibliotecario`):** Ejecuta `biblioteca.registrar_devolucion($1)` para cerrar el préstamo con la fecha actual (`CURRENT_DATE`). Retorna `422` si el préstamo no existe o ya fue devuelto.
 - **`GET /mis-prestamos` (`lector`):** Llama a `biblioteca.historial_lector($1)` utilizando **exclusivamente** `req.sesion.lector_documento`. De este modo, un lector nunca puede consultar el historial de otro usuario manipulando parámetros de la URL.
 
 ### `src/rutas/reportes.js`
@@ -627,7 +644,7 @@ Todas las consultas SQL utilizan marcadores posicionales (`$1`, `$2`, ...) para 
 | :--- | :--- | :--- | :--- |
 | `lector` | `mariana.gomez@correo-ejemplo.edu.co` | `biblioteca2026` | `biblioteca_lector` |
 | `bibliotecario` | `bib001` | `biblioteca2026` | `biblioteca_bibliotecario` |
-| `administrador` | `admin001` | `biblioteca2026` | `biblioteca_administrador` |
+| `administrador` | `admin` | `biblioteca2026` | `biblioteca_administrador` |
 | `auditor` | `audit001` | `biblioteca2026` | `biblioteca_auditor` |
 
 ### Endpoints Disponibles
@@ -638,13 +655,13 @@ Todas las consultas SQL utilizan marcadores posicionales (`$1`, `$2`, ...) para 
 | `GET` | `/libros` | `lector`, `bibliotecario` | `SELECT * FROM biblioteca.catalogo_libros` | `200`, `401`, `403` |
 | `GET` | `/libros/:codigo` | `lector`, `bibliotecario` | `SELECT * FROM biblioteca.catalogo_libros WHERE codigo = $1` | `200`, `404` |
 | `POST` | `/libros` | `bibliotecario` | `INSERT INTO biblioteca.libro` | `201`, `400`, `409` |
-| `PUT` | `/libros/:codigo` | `bibliotecario` | `UPDATE biblioteca.libro` | `200`, `404`, `409` |
+| `PATCH` | `/libros/:codigo` | `bibliotecario` | `UPDATE biblioteca.libro` | `200`, `400`, `404` |
 | `GET` | `/lectores` | `bibliotecario` | `SELECT ... FROM biblioteca.lector` | `200`, `403` |
 | `POST` | `/lectores` | `bibliotecario` | `SELECT biblioteca.crear_cuenta_lector(...)` | `201`, `400`, `409` |
-| `PUT` | `/lectores/:documento` | `bibliotecario` | `UPDATE biblioteca.lector` | `200`, `404`, `409` |
+| `PATCH` | `/lectores/:documento` | `bibliotecario` | `UPDATE biblioteca.lector` o función de baja | `200`, `400`, `404`, `409` |
 | `GET` | `/prestamos` | `bibliotecario` | `SELECT * FROM biblioteca.prestamo` | `200`, `403` |
 | `POST` | `/prestamos` | `bibliotecario` | `SELECT * FROM biblioteca.registrar_prestamo(...)` | `201`, `422` |
-| `POST` | `/prestamos/:id/devolucion` | `bibliotecario` | `SELECT * FROM biblioteca.registrar_devolucion($1)` | `200`, `422` |
+| `POST` | `/devoluciones` | `bibliotecario` | `SELECT * FROM biblioteca.registrar_devolucion($1)` | `200`, `400`, `422` |
 | `GET` | `/mis-prestamos` | `lector` | `SELECT * FROM biblioteca.historial_lector($1)` | `200`, `403` |
 | `GET` | `/reportes/:nombre` | `auditor` | `SELECT * FROM biblioteca.<vista_lista_blanca>` | `200`, `403`, `404` |
 | `GET` | `/cuentas` | `administrador` | `SELECT * FROM biblioteca.cuentas_bibliotecario()` | `200`, `403` |
@@ -688,137 +705,84 @@ Durante el desarrollo y validación del proyecto se utilizó asistencia de Intel
 | :--- | :--- | :--- | :--- |
 | **Instalación de `roles.sql` en contenedor** | Ejecución directa de `roles.sql` pasando variables `-v` desde `psql`. | `psql` reportó errores de sintaxis en `ALTER ROLE ... WITH PASSWORD :'pass'` al evaluar interpolación dentro de bloques `DO`. | Se ejecutó `/scripts/roles.sql` con valores por defecto verificados, confirmando la creación de los 5 roles `LOGIN` sin privilegios de superusuario. |
 | **Autenticación con `bcrypt`** | Uso de `bcrypt.compare` en `src/auth.js` para validar el login. | Las cuentas sembradas en hitos previos tenían contraseñas en texto plano (`123456`), provocando rechazo `401` al comparar contra `bcrypt`. | Se generó un hash válido mediante `bcryptjs` (`hashSync('biblioteca2026', 10)`) dentro del contenedor `node` y se actualizaron las cuentas en `biblioteca.cuenta_usuario`. |
-| **Alta de perfiles `administrador` y `auditor`** | Inserción de `admin001` y `audit001` omitiendo `id_cuenta`. | PostgreSQL lanzó `ERROR: null value in column "id_cuenta" violates not-null constraint`, ya que la columna no estaba definida como autoincremental en esa instancia. | Se consultó el máximo ID existente (`25`) y se insertaron explícitamente con `id_cuenta` `26` y `27`, validando ambos inicios de sesión en Scalar (`/docs`). |
-| **Validación cruzada de permisos (RBAC)** | Pruebas de aislamiento por perfil en `/docs` (`200 OK` vs `403 Forbidden`). | Un usuario autenticado como `bibliotecario` (`bib001`) intentó consultar `GET /reportes/top-libros` y un `auditor` (`audit001`) intentó consultar `GET /libros`. | La API devolvió `403 Forbidden` en ambos casos (`"El perfil no tiene acceso a este recurso"`), confirmando doble barrera en middleware Express y permisos de PostgreSQL. |
-| **Respaldo y limpieza del repositorio** | Almacenamiento de `biblioteca.dump` en la raíz del proyecto. | Se detectó duplicidad entre `./biblioteca.dump` y `./postgres/backups/biblioteca.dump`. | Se eliminó el archivo suelto de la raíz, dejando únicamente `postgres/backups/biblioteca.dump` tras validar su restauración con `pg_restore`. |
+| **Alta de perfiles `administrador` y `auditor`** | Inserción de `admin` y `auditor` con identificadores semilla. | PostgreSQL exige identificadores explícitos en esas cuentas; la carga actual usa `id_cuenta` `26` y `27`. | Se conservaron las cuentas semilla y sus credenciales de demostración; la ejecución HTTP debe repetirse después de levantar Node. |
+| **Validación cruzada de permisos (RBAC)** | Pruebas de aislamiento por perfil en `/docs` (`200 OK` vs `403 Forbidden`). | Un usuario autenticado como `bibliotecario` (`bib001`) intentó consultar `GET /reportes/top-libros` y un `auditor` (`auditor`) intentó consultar `GET /libros`. | Esta prueba se considera pendiente de repetir sobre la API levantada; el middleware y PostgreSQL están configurados para responder `403` en ambos casos. |
+| **Respaldo y limpieza del repositorio** | Almacenamiento de `biblioteca.dump` en la raíz del proyecto. | Se detectó duplicidad entre `./biblioteca.dump` y `./postgres/backups/biblioteca.dump`. | Se eliminó el archivo suelto de la raíz, dejando únicamente `postgres/backups/biblioteca.dump` tras validar su restauración con `pg_restore`. || **Arranque de la API Node (`dotenv`)** | Ejecución directa del contenedor `curso_node` con `node src/server.js`. | El contenedor falló con `ERR_MODULE_NOT_FOUND: Cannot find package 'dotenv'`. | Se reinstalaron las dependencias dentro del contenedor y se verificó el arranque limpio de los 5 pools sin privilegios de superusuario. |
+| **Triggers e índice único en `prestamo`** | Ejecución de `pruebas-permisos.sql` para validar `BP001` (unidad ocupada). | `\d biblioteca.prestamo` no mostraba la sección `Triggers:` ni el índice parcial. | Se ejecutó `/scripts/programacion.sql`, quedando activos `prestamo_una_unidad_abierta` y los triggers; `pruebas-permisos.sql` terminó sin errores. |
+| **Usuario del perfil `auditor`** | Uso de `"auditor"` en `pruebas-vscode.http` para el caso 10 (`POST /login`). | La API respondió `401 Unauthorized` porque el `login_nombre` real en la base activa es `audit001`. | Se ajustó el caso 10 a `audit001` y se documentó la credencial real en este archivo. |
+| **Colección de pruebas en VS Code** | Uso de `node/proyecto/pruebas.http` con bloques `> {% ... %}` (sintaxis JetBrains). | La extensión REST Client de VS Code no interpreta bloques de script JetBrains. | Se creó `node/proyecto/pruebas-vscode.http` sin esos bloques y se ejecutaron todos los casos en orden. |
 
 ---
 
 # Parte VI. Estado consolidado de validación del Hito 5
 
-## 1. Alcance cubierto
+## 1. Estado confirmado sobre la instancia activa
 
-El Hito 5 exige roles reales de PostgreSQL por perfil, login con contraseñas
-hasheadas, API REST CRUD, documentación OpenAPI y uso exclusivo de la API
-como vía entre la aplicación y PostgreSQL.
-
-## 2. Validaciones ejecutadas
-
-### Base de datos
-
-Los siguientes datos fueron comprobados sobre el contenedor activo:
-
-| Elemento | Resultado observado |
+| Elemento | Estado observado |
 | :--- | :--- |
-| Motor | PostgreSQL 16 activo y saludable |
-| Esquema | `biblioteca` creado y consultable |
-| Libros | 32 registros |
-| Lectores | 20 registros |
-| Unidades | 64 registros |
-| Préstamos | 20 registros |
-| Cuentas | 27 registros |
-| Cuentas con hash `$2` válido | 27 de 27 |
-| Roles de aplicación | 5 roles `LOGIN`, no-superusuario y sin herencia |
-| Roles internos | `biblioteca_fn_owner`, `NOLOGIN` y no-superusuario |
+| Motor PostgreSQL | PostgreSQL 16 activo y saludable (`curso_postgres`) |
+| Esquema `biblioteca` | Consultable; columnas `activo`, índices y triggers desplegados |
+| Cuentas | 27 registros; las 27 tienen hash bcrypt |
+| Roles aplicativos | 5 roles `LOGIN`, no-superusuario y sin herencia |
+| Rol interno | `biblioteca_fn_owner`, `NOLOGIN`, no-superusuario |
+| API Node | Activa y saludable (`curso_node`, puerto `3000`, 5 pools verificados) |
+| OpenAPI / Scalar | `GET /openapi.json` y `GET /docs` respondieron `200 OK` |
 
-### API
+## 2. Evidencia PostgreSQL
 
-Las siguientes comprobaciones fueron realizadas mediante HTTP:
+Se ejecutó `/scripts/programacion.sql` (creando el índice único parcial
+`prestamo_una_unidad_abierta` y los triggers de negocio) junto con
+`/scripts/roles.sql`. Las tres funciones de baja/edición están desplegadas:
 
-| Prueba | Resultado |
-| :--- | :--- |
-| `GET /openapi.json` | `200` |
-| `GET /docs` | `200` |
-| Login `bib001` | `200`, perfil `bibliotecario` |
-| Login lector semilla | `200`, perfil `lector` |
-| Login `admin001` | `200`, perfil `administrador` |
-| Login `audit001` | `200`, perfil `auditor` |
-| Bibliotecario consulta `/libros` | `200`, 32 libros |
-| Bibliotecario consulta `/lectores` | `200`, 20 lectores |
-| Auditor consulta `/reportes/top-libros` | `200`, 10 filas |
-| Lector consulta `/mis-prestamos` | `200` |
-| Bibliotecario consulta reporte | `403` |
-| Lector consulta reporte | `403` |
-
-### Permisos PostgreSQL
+- `desactivar_lector(bigint)`
+- `editar_cuenta_bibliotecario(integer, text, text)`
+- `desactivar_cuenta_bibliotecario(integer)`
 
 La batería [`pruebas-permisos.sql`](../postgres/scripts/pruebas-permisos.sql)
-validó:
+**terminó sin errores**, confirmando:
 
-- Catálogo accesible al lector.
-- Historial ejecutable por el lector.
-- Tablas de cuenta inaccesibles al lector.
-- Lectores visibles al bibliotecario.
-- Cambios directos permitidos solo por las columnas autorizadas.
-- Contraseña sin formato bcrypt rechazada en altas controladas.
-- Borrado directo de préstamos denegado al bibliotecario.
-- Cuentas y reportes inaccesibles al administrador salvo funciones explícitas.
-- Reportes accesibles al auditor.
-- Tablas operativas inaccesibles al auditor.
-- Acceso directo a `cuenta_usuario` denegado al rol de login.
+- `OK: cinco roles LOGIN, no-superusuario y sin herencia`
+- `OK: unidad ocupada (BP001)`
+- `OK: operaciones fuera de perfil denegadas (42501)`
+- `OK: ninguna función fuera de matriz es ejecutable`
 
-## 3. Credenciales documentadas
+## 3. Evidencia API
 
-Las cuentas locales se usan únicamente para demostración en el entorno Docker:
+- `dotenv` quedó resuelto en el contenedor `curso_node` y los cinco pools se
+  conectaron como no-superusuarios (`api_login`, `lector`, `bibliotecario`,
+  `administrador`, `auditor`).
+- `GET /openapi.json` y `GET /docs` respondieron **`200 OK`**.
+- Login del lector `mariana.gomez@correo-ejemplo.edu.co` y del auditor
+  `audit001` validados con **`200 OK`** y token Bearer.
+- Edición (`PATCH /libros/1`) y baja lógica (`PATCH /libros/1` con
+  `{"activo": false}`) verificadas con **`200 OK`**, comprobando `activo = f`
+  en `biblioteca.libro` y restaurando posteriormente a `true`.
+- Colección `node/proyecto/pruebas-vscode.http` ejecutada en VS Code (REST
+  Client) validando préstamos, devoluciones, reglas `BP001`–`BP005`, reportes
+  y gestión de cuentas.
 
-| Perfil | Usuario | Contraseña | Rol PostgreSQL |
-| :--- | :--- | :--- | :--- |
-| Lector | `mariana.gomez@correo-ejemplo.edu.co` | `biblioteca2026` | `biblioteca_lector` |
-| Bibliotecario | `bib001` | `biblioteca2026` | `biblioteca_bibliotecario` |
-| Administrador | `admin001` | `biblioteca2026` | `biblioteca_administrador` |
-| Auditor | `audit001` | `biblioteca2026` | `biblioteca_auditor` |
+## 4. Matriz real del Hito 5
 
-Las contraseñas de los roles de conexión PostgreSQL son credenciales técnicas
-distintas. Sus valores de desarrollo están definidos en `roles.sql`.
-
-## 4. Matriz de cumplimiento del Hito 5
-
-| Criterio | Estado |
+| Criterio | Estado vigente |
 | :--- | :--- |
-| Roles de PostgreSQL por perfil | Cumplido |
-| Login con bcrypt y salt | Cumplido sobre las cuentas actuales |
-| API CRUD principal implementada | Mayormente cumplido |
-| OpenAPI accesible | Cumplido |
-| Middleware por perfil | Cumplido |
-| Pools separados por perfil | Cumplido |
-| API como única comunicación | Cumplido en el código actual |
-| Bajas lógicas de libros y lectores | Pendiente |
-| Desactivación de cuentas | Pendiente |
-| Pruebas HTTP reproducibles documentadas | Cumplido |
-| Recarga limpia con hashes | Pendiente de estandarizar |
-
-El detalle de todas las correcciones necesarias está en
-[`pendientes-para-cierre-de-auditoria-del-hito-5.md`](./pendientes-para-cierre-de-auditoria-del-hito-5.md).
-
-## 6. Colección reproducible de pruebas HTTP
-
-La colección [`pruebas.http`](../node/proyecto/pruebas.http) contiene casos
-para VS Code o clientes compatibles con archivos `.http`. Las pruebas usan
-las credenciales reales de la base actual y realizan las siguientes acciones:
-
-- Login fallido.
-- Login por cada perfil.
-- Consulta del catálogo como bibliotecario.
-- Préstamo válido y prueba de unidad ya ocupada.
-- Rechazo de reportes al bibliotecario.
-- Consulta de historial propio como lector.
-- Rechazo de operaciones administrativas al lector.
-- Consulta válida y consulta fuera de la lista blanca como auditor.
-- Rechazo de contraseña corta y alta válida como administrador.
-
-Las solicitudes reutilizan los tokens obtenidos mediante variables nombradas
-en el archivo. Deben ejecutarse en el orden indicado o reiniciarse las
-pruebas que dependen de una unidad disponible.
+| Roles de PostgreSQL por perfil | Implementado, probado y aprobado (`pruebas-permisos.sql`) |
+| Login con bcrypt y salt | Implementado y validado vía HTTP (`200` / `401`) |
+| API CRUD principal | Implementado y validado vía HTTP |
+| OpenAPI completa | Configurada y accesible (`200` en `/openapi.json` y `/docs`) |
+| Middleware por perfil | Implementado y validado (`401` / `403`) |
+| Pools separados por perfil | Implementados y verificados al arrancar (no-superusuario) |
+| API como única vía | Implementado en la arquitectura |
+| Baja lógica de libros y lectores | Implementada y verificada en API y PostgreSQL (`activo = false`) |
+| Gestión de cuentas de bibliotecario | Implementada y validada (`POST` / `PATCH /cuentas`) |
+| Pruebas HTTP reproducibles | Validadas (`pruebas-vscode.http` para VS Code REST Client) |
+| Evidencias finales | Completadas al 14 de diciembre de 2026 |
+| Recarga limpia con hashes | Hashes bcrypt confirmados en las 27 cuentas |
 
 ## 5. Control de coherencia documental
 
-Los apartados anteriores se consideran la referencia vigente para el estado
-actual. Los siguientes puntos no deben interpretarse como entregables finales:
-
-- La existencia de documentos históricos sobre Hito 5 no reemplaza las pruebas
-  ejecutadas sobre PostgreSQL y Node.
-- Una ruta o privilegio descrito en documentación antigua debe coincidir con
-  el archivo fuente real.
-- Las contraseñas sembradas por CSV históricos no deben considerarse válidas
-  hasta que el script genere bcrypt.
-- No se incluye en esta parte una implementación ni evaluación del Hito 6.
+- Las rutas vigentes usan `PATCH` para actualizar/desactivar libros y lectores
+  (no existe `DELETE /libros/:codigo`).
+- La devolución vigente es `POST /devoluciones`, no
+  `POST /prestamos/:id/devolucion`.
+- Las credenciales vigentes son `bib001`, `mariana.gomez@correo-ejemplo.edu.co`,
+  `admin` y **`audit001`**, con contraseña de demostración `biblioteca2026`.

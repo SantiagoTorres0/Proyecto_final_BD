@@ -48,9 +48,19 @@ usar el pool del perfil correspondiente. Para el historial, la API debe pasar
 el documento de la sesión autenticada a `historial_lector`; nunca debe aceptar
 ese documento desde la petición del lector.
 
-Los `INSERT`/`UPDATE` sobre préstamos se mantienen denegados hasta que el
-procedimiento de negocio del Hito 4 exista y se le conceda `EXECUTE`
-explícitamente. El esquema actual tampoco tiene columnas de baja lógica; por
-eso este script no concede `DELETE` sobre libros, lectores ni préstamos.
-Las cuentas semilla actuales se cargan con contraseñas de texto plano: deben
-reemplazarse por hashes bcrypt antes de habilitar el login de la API.
+Los préstamos se registran y devuelven mediante los procedimientos encapsulados
+del Hito 4 y quedan sujetos a los triggers de disponibilidad, mora, cupo y
+fechas. Libros y lectores utilizan baja lógica mediante `activo=false`; no se
+concede borrado físico.
+
+Las cargas semilla usan `semilla-hash.sql` y deben conservar el hash bcrypt
+documentado. No se deben insertar contraseñas conocidas directamente en
+`cuenta_usuario`. Una recarga limpia debe volver a producir únicamente hashes
+válidos y las cuentas de prueba deben iniciar sesión con la contraseña
+documentada.
+
+Después de ejecutar `roles.sql`, ejecuta `pruebas-permisos.sql`. Si falla la
+batería o falta alguna función de baja lógica, vuelve a ejecutar el script
+completo antes de documentar el Hito 5 como cerrado. El estado abierto y la
+lista priorizada están en
+`md's/pendientes.md`.

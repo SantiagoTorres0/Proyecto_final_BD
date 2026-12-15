@@ -1,5 +1,11 @@
 # Pendientes para el cierre de auditoría del Hito 5
 
+> **Documento histórico / supersedido parcialmente.** La lista vigente y
+> priorizada está en [`pendientes.md`](./pendientes.md). Este archivo conserva
+> el análisis de cierre original y debe contrastarse con el estado actual:
+> la baja lógica de libros, lectores y cuentas ya está implementada en código
+> SQL/REST, pero sus pruebas finales siguen pendientes.
+
 ## 1. Objetivo
 
 Este documento reúne únicamente las acciones necesarias para cumplir y cerrar
