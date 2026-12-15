@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema de Gestión de Biblioteca — Hito 6</title>
+  <style>
+    :root {
+      --bg: #D8D4BC;
+      --card: #ffffff;
+      --primary: #891A10;
+      --primary-hover: #B8210F;
+      --danger: #b91c1c;
+      --success: #0e5327;
+      --border: #d1d5db;
+      --text: #111827;
+      --muted: #6b7280;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      background: var(--primary); color: #fff; padding: 14px 24px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    .container { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: 20px; margin-bottom: 20px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+    input, select {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 0.92rem;
+    }
+    button {
+      background: var(--primary); color: #fff; border: none; padding: 9px 14px;
+      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: #4b5563; }
+    button.danger { background: var(--danger); }
+    button.success { background: var(--success); }
+    button.sm { padding: 5px 10px; font-size: 0.8rem; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tab { background: #e5e7eb; color: var(--text); }
+    .tab.active { background: var(--primary); color: #fff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+    th { background: #f9fafb; }
+    .badge {
+      padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    }
+    .badge-ok { background: #dcfce7; color: #073719; }
+    .badge-warn { background: #fee2e2; color: #991b1b; }
+    .alert {
+      padding: 10px 14px; border-radius: 6px; margin-bottom: 16px;
+      font-size: 0.9rem; display: none;
+    }
+    .alert.show { display: block; }
+    .alert.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; font-weight: 600; }
+    .alert.err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .hidden { display: none !important; }
+    .quick-users { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Sistema de Gestión de Biblioteca — Universidad del Valle</h1>
+  <div id="user-bar" class="hidden">
+    <span id="user-info" style="margin-right: 12px; font-size: 0.9rem;"></span>
+    <button class="danger sm" onclick="logout()">Cerrar sesión</button>
+  </div>
+</header>
+
+<div class="container">
+  <div id="alert" class="alert"></div>
+
+  <!-- VISTA LOGIN -->
+  <div id="login-view" class="card" style="max-width: 480px; margin: 40px auto;">
+    <h2 style="margin-top:0;">Iniciar sesión</h2>
+    <form onsubmit="login(event)">
+      <div style="margin-bottom:12px;">
+        <label>Usuario / Correo</label>
+        <input id="login-user" required placeholder="Ej: bib001" />
+      </div>
+      <div style="margin-bottom:16px;">
+        <label>Contraseña</label>
+        <input id="login-pass" type="password" required placeholder="biblioteca2026" />
+      </div>
+      <button type="submit" style="width:100%;">Entrar</button>
+    </form>
+
+    <div style="margin-top:18px; border-top:1px solid var(--border); padding-top:12px;">
+      <small style="color:var(--muted);">Autocompletar usuarios de prueba (clave: <code>biblioteca2026</code>):</small>
+      <div class="quick-users">
+        <button type="button" class="secondary sm" onclick="fillUser('mariana.gomez@correo-ejemplo.edu.co')">Lector</button>
+        <button type="button" class="secondary sm" onclick="fillUser('bib001')">Bibliotecario</button>
+        <button type="button" class="secondary sm" onclick="fillUser('admin001')">Administrador</button>
+        <button type="button" class="secondary sm" onclick="fillUser('audit001')">Auditor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- VISTA APP PRINCIPAL -->
+  <div id="app-view" class="hidden">
+    <!-- ==================== PANEL LECTOR ==================== -->
+    <div id="panel-lector" class="hidden">
+      <div class="tabs">
+        <button class="tab active" onclick="showSub('lector', 'catalogo', this)">Catálogo de Libros</button>
+        <button class="tab" onclick="showSub('lector', 'historial', this); cargarMisPrestamos();">Mis Préstamos y Mora</button>
+      </div>
+
+      <div id="lector-catalogo" class="card">
+        <h3 style="margin-top:0;">Catálogo de Libros</h3>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input id="busqueda-lector" placeholder="Filtrar por título, autor, ISBN o código..." oninput="filtrarCatalogoLector()" />
+          <button onclick="cargarCatalogoLector()">Actualizar</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Autor(es)</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th></tr>
+          </thead>
+          <tbody id="tbody-catalogo-lector"></tbody>
+        </table>
+      </div>
+
+      <div id="lector-historial" class="card hidden">
+        <h3 style="margin-top:0;">Mi Historial de Préstamos</h3>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Unidad</th><th>Título</th><th>Fecha Préstamo</th><th>Fecha Esperada</th><th>Devolución</th><th>Estado</th></tr>
+          </thead>
+          <tbody id="tbody-mis-prestamos"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ==================== PANEL BIBLIOTECARIO ==================== -->
+    <div id="panel-bibliotecario" class="hidden">
+      <div class="tabs">
+        <button class="tab active" onclick="showSub('biblio', 'mostrador', this); cargarOpcionesPrestamo();">Mostrador (Préstamos / Devoluciones)</button>
+        <button class="tab" onclick="showSub('biblio', 'libros', this); cargarCatalogosBiblio().then(cargarLibrosBiblio);">Gestión de Libros</button>
+        <button class="tab" onclick="showSub('biblio', 'catalogos', this); cargarCatalogosBiblio();">Géneros y Editoriales</button>
+        <button class="tab" onclick="showSub('biblio', 'lectores', this); cargarLectoresBiblio();">Gestión de Lectores</button>
+      </div>
+
+      <!-- Subpestaña Mostrador -->
+      <div id="biblio-mostrador">
+        <div class="grid">
+          <div class="card">
+            <h3 style="margin-top:0;">Registrar Préstamo</h3>
+            <form onsubmit="registrarPrestamo(event)">
+              <div style="margin-bottom:10px;">
+                <label>Documento del Lector</label>
+                <select id="prestamo-lector" required><option value="">Cargando lectores...</option></select>
+              </div>
+              <div style="margin-bottom:12px;">
+                <label>Código de Unidad (Ejemplar)</label>
+                <select id="prestamo-unidad" required><option value="">Cargando ejemplares...</option></select>
+              </div>
+              <button type="submit">Prestar Libro</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Registrar Devolución</h3>
+            <form onsubmit="registrarDevolucion(event)">
+              <div style="margin-bottom:12px;">
+                <label>ID del Préstamo</label>
+                <select id="devolucion-id" required><option value="">Cargando préstamos...</option></select>
+              </div>
+              <button type="submit" class="success">Registrar Devolución</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subpestaña Libros -->
+      <div id="biblio-libros" class="card hidden">
+        <h3 style="margin-top:0;">Alta / Edición de Libro</h3>
+        <form onsubmit="guardarLibro(event)" class="grid" style="margin-bottom:16px;">
+          <input type="hidden" id="lib-editando" value="" />
+          <div><label>ISBN (13 dígitos)</label><input id="lib-isbn" required /></div>
+          <div><label>Título</label><input id="lib-titulo" required /></div>
+          <div><label>Edición</label><input id="lib-edicion" required placeholder="Ej: 1a edición" /></div>
+          <div><label>Género</label><select id="lib-genero" required><option value="">Cargando géneros...</option></select></div>
+          <div><label>Editorial</label><select id="lib-editorial" required><option value="">Cargando editoriales...</option></select></div>
+          <div><label>Autor(es) (separados por coma)</label><input id="lib-autor" required placeholder="Ej: Gabriel García Márquez" /></div>
+          <small style="grid-column:1/-1;color:var(--muted);">El código se genera automáticamente con los últimos 9 dígitos del ISBN.</small>
+          <div style="display:flex; align-items:end; gap:8px;">
+            <button type="submit">Guardar Libro</button>
+            <button type="button" class="secondary" onclick="limpiarFormLibro()">Limpiar</button>
+          </div>
+        </form>
+
+        <h4>Catálogo Registrado</h4>
+        <table>
+          <thead>
+            <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="tbody-libros-biblio"></tbody>
+        </table>
+      </div>
+
+      <!-- Subpestaña Catálogos -->
+      <div id="biblio-catalogos" class="card hidden">
+        <h3 style="margin-top:0;">Géneros y Editoriales</h3>
+        <div class="grid">
+          <div>
+            <h4>Géneros</h4>
+            <table>
+              <thead><tr><th>ID de género</th><th>Género</th></tr></thead>
+              <tbody id="tbody-generos-biblio"></tbody>
+            </table>
+          </div>
+          <div>
+            <h4>Editoriales</h4>
+            <table>
+              <thead><tr><th>ID de editorial</th><th>Editorial</th></tr></thead>
+              <tbody id="tbody-editoriales-biblio"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subpestaña Lectores -->
+      <div id="biblio-lectores" class="card hidden">
+        <h3 style="margin-top:0;">Registrar / Editar Lector</h3>
+        <form onsubmit="guardarLector(event)" class="grid" style="margin-bottom:16px;">
+          <input type="hidden" id="lec-editando" value="0" />
+          <div><label>Documento</label><input id="lec-doc" type="number" min="1" required /></div>
+          <div id="lec-usuario-wrap"><label>Usuario de acceso</label><input id="lec-usuario" required placeholder="Ej: lector002" /></div>
+          <div><label>Nombre completo</label><input id="lec-nombre" required /></div>
+          <div><label>Correo</label><input id="lec-correo" type="email" required /></div>
+          <div><label>Teléfono</label><input id="lec-tel" type="tel" inputmode="numeric" pattern="[0-9]{7,15}" required /></div>
+          <div id="lec-pass-wrap"><label>Contraseña (mínimo 8 caracteres)</label><input id="lec-pass" type="password" minlength="8" required autocomplete="new-password" /></div>
+          <div style="display:flex; align-items:end; gap:8px;">
+            <button type="submit">Guardar Lector</button>
+            <button type="button" class="secondary" onclick="limpiarFormLector()">Limpiar</button>
+          </div>
+        </form>
+
+        <h4>Lectores Registrados</h4>
+        <table>
+          <thead>
+            <tr><th>Documento</th><th>Nombre</th><th>Correo</th><th>Teléfono</th><th>Estado</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="tbody-lectores-biblio"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ==================== PANEL ADMINISTRADOR ==================== -->
+    <div id="panel-administrador" class="hidden">
+      <div class="card">
+        <h3 style="margin-top:0;">Crear Cuenta de Bibliotecario</h3>
+        <form onsubmit="crearBibliotecario(event)" class="grid">
+          <div><label>Usuario (login)</label><input id="adm-user" required placeholder="bib002" /></div>
+          <div><label>Nombre del empleado</label><input id="adm-nombre" required placeholder="Carlos Pérez" /></div>
+          <div><label>Contraseña (mínimo 8 caracteres)</label><input id="adm-pass" type="password" minlength="8" required autocomplete="new-password" /></div>
+          <div style="display:flex; align-items:end;">
+            <button type="submit">Crear Bibliotecario</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Cuentas de Bibliotecario</h3>
+        <table>
+          <thead>
+            <tr><th>ID Cuenta</th><th>ID Empleado</th><th>Usuario</th><th>Nombre</th><th>Estado</th><th>Acción</th></tr>
+          </thead>
+          <tbody id="tbody-cuentas-admin"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ==================== PANEL AUDITOR ==================== -->
+    <div id="panel-auditor" class="hidden">
+      <div class="tabs">
+        <button class="tab active" onclick="cargarReporte('top-libros', this)">1. Top 20 Libros Más Prestados</button>
+        <button class="tab" onclick="cargarReporte('lectores-que-mas-leen', this)">2. Lectores que Más Leen</button>
+        <button class="tab" onclick="cargarReporte('morosos', this)">3. Usuarios Morosos</button>
+        <button class="tab" onclick="cargarReporte('avisos-mora', this)">4. Notificación de Mora</button>
+      </div>
+
+      <div class="card">
+        <h3 id="titulo-reporte" style="margin-top:0;">Reporte</h3>
+        <div style="overflow-x:auto;">
+          <table id="tabla-reporte">
+            <thead id="thead-reporte"></thead>
+            <tbody id="tbody-reporte"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let TOKEN = '';
+  let PERFIL = '';
+  let CATALOGO_CACHE = [];
+  let LIBROS_BIBLIO_CACHE = [];
+  let CATALOGOS_BIBLIO_CACHE = { generos: [], editoriales: [] };
+  let LECTORES_CACHE = [];
+  let REPORTE_CACHE = [];
+  let notifyTimer = null;
+
+  /* ==================== UTILIDADES ==================== */
+  // Escapa texto antes de insertarlo con innerHTML
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function autoresTxt(l) {
+    if (Array.isArray(l.autores)) return l.autores.join(', ');
+    return l.autores || l.autor || '';
+  }
+
+  function badgeActivo(activo) {
+    return activo === false
+      ? '<span class="badge badge-warn">Inactivo</span>'
+      : '<span class="badge badge-ok">Activo</span>';
+  }
+
+  function notify(msg, isError = false) {
+    const el = document.getElementById('alert');
+    el.textContent = msg;
+    el.className = 'alert show ' + (isError ? 'err' : 'ok');
+    clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => el.classList.remove('show'), 5000);
+  }
+
+  function fillUser(u) {
+    document.getElementById('login-user').value = u;
+    document.getElementById('login-pass').value = 'biblioteca2026';
+  }
+
+  async function api(url, options = {}) {
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (TOKEN) headers['Authorization'] = 'Bearer ' + TOKEN;
+    const res = await fetch(url, { ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 && TOKEN) {
+        logout();
+        throw new Error('Sesión expirada, inicia sesión de nuevo');
+      }
+      throw new Error(data.error || data.mensaje || `Error HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  /* ==================== SESIÓN ==================== */
+  async function login(e) {
+    e.preventDefault();
+    try {
+      const usuario = document.getElementById('login-user').value.trim();
+      const contrasena = document.getElementById('login-pass').value;
+      const data = await api('/login', {
+        method: 'POST',
+        body: JSON.stringify({ usuario, contrasena })
+      });
+      TOKEN = data.token;
+      PERFIL = data.perfil;
+
+      document.getElementById('login-view').classList.add('hidden');
+      document.getElementById('app-view').classList.remove('hidden');
+      document.getElementById('user-bar').classList.remove('hidden');
+      document.getElementById('user-info').textContent = `${usuario} (${String(PERFIL).toUpperCase()})`;
+
+      ['lector', 'bibliotecario', 'administrador', 'auditor'].forEach(p => {
+        document.getElementById('panel-' + p).classList.toggle('hidden', p !== PERFIL);
+      });
+
+      // Restablece las subpestañas a la primera
+      showSub('lector', 'catalogo', document.querySelector('#panel-lector .tab'));
+      showSub('biblio', 'mostrador', document.querySelector('#panel-bibliotecario .tab'));
+
+      if (PERFIL === 'lector') cargarCatalogoLector();
+      if (PERFIL === 'bibliotecario') cargarOpcionesPrestamo();
+      if (PERFIL === 'administrador') cargarCuentasAdmin();
+      if (PERFIL === 'auditor') cargarReporte('top-libros', document.querySelector('#panel-auditor .tab'));
+      notify('Sesión iniciada correctamente');
+    } catch (err) {
+      notify(err.message, true);
+    }
+  }
+
+  function logout() {
+    TOKEN = '';
+    PERFIL = '';
+    CATALOGO_CACHE = [];
+    LIBROS_BIBLIO_CACHE = [];
+    CATALOGOS_BIBLIO_CACHE = { generos: [], editoriales: [] };
+    LECTORES_CACHE = [];
+    REPORTE_CACHE = [];
+    document.querySelectorAll('form').forEach(form => form.reset());
+    limpiarFormLibro();
+    limpiarFormLector();
+    clearTimeout(notifyTimer);
+    document.getElementById('alert').className = 'alert';
+    document.getElementById('login-view').classList.remove('hidden');
+    document.getElementById('app-view').classList.add('hidden');
+    document.getElementById('user-bar').classList.add('hidden');
+  }
+
+  function showSub(prefix, name, btn) {
+    if (btn) {
+      btn.parentElement.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    const panels = prefix === 'lector'
+      ? ['lector-catalogo', 'lector-historial']
+      : ['biblio-mostrador', 'biblio-libros', 'biblio-catalogos', 'biblio-lectores'];
+    panels.forEach(id => document.getElementById(id).classList.toggle('hidden', id !== `${prefix}-${name}`));
+  }
+
+  /* ==================== LECTOR ==================== */
+  async function cargarCatalogoLector() {
+    try {
+      const res = await api('/libros');
+      CATALOGO_CACHE = Array.isArray(res) ? res : (res.libros || res.datos || []);
+      filtrarCatalogoLector();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  function filtrarCatalogoLector() {
+    const q = document.getElementById('busqueda-lector').value.trim().toLowerCase();
+    const filtrados = CATALOGO_CACHE.filter(l =>
+      String(l.codigo ?? '').toLowerCase().includes(q) ||
+      String(l.isbn ?? '').toLowerCase().includes(q) ||
+      (l.titulo || '').toLowerCase().includes(q) ||
+      autoresTxt(l).toLowerCase().includes(q)
+    );
+    const tbody = document.getElementById('tbody-catalogo-lector');
+    if (!filtrados.length) {
+      tbody.innerHTML = '<tr><td colspan="8">No se encontraron libros</td></tr>';
+      return;
+    }
+    tbody.innerHTML = filtrados.map(l => `
+      <tr>
+        <td>${esc(l.codigo)}</td>
+        <td>${esc(l.isbn)}</td>
+        <td>${esc(l.titulo)}</td>
+        <td>${esc(autoresTxt(l))}</td>
+        <td>${esc(l.edicion)}</td>
+        <td>${esc(l.genero)}</td>
+        <td>${esc(l.editorial)}</td>
+        <td>${badgeActivo(l.activo)}</td>
+      </tr>
+    `).join('');
+  }
+
+  async function cargarMisPrestamos() {
+    try {
+      const res = await api('/mis-prestamos');
+      const lista = Array.isArray(res) ? res : (res.prestamos || res.historial || []);
+      const tbody = document.getElementById('tbody-mis-prestamos');
+      if (!lista.length) {
+        tbody.innerHTML = '<tr><td colspan="7">No tienes préstamos registrados</td></tr>';
+        return;
+      }
+      tbody.innerHTML = lista.map(p => {
+        const estado = p.fecha_devolucion
+          ? '<span class="badge badge-ok">Devuelto</span>'
+          : (p.en_mora ? '<span class="badge badge-warn">En mora</span>' : '<span class="badge badge-ok">Activo</span>');
+        return `
+          <tr>
+            <td>${esc(p.id_prestamo)}</td>
+            <td>${esc(p.codigo || p.codigo_unit)}</td>
+            <td>${esc(p.titulo)}</td>
+            <td>${esc(String(p.fecha_prestamo || '').slice(0, 10))}</td>
+            <td>${esc(String(p.fecha_esperada || p.fecha_esperada_devolucion || '').slice(0, 10))}</td>
+            <td>${p.fecha_devolucion ? esc(String(p.fecha_devolucion).slice(0, 10)) : '-'}</td>
+            <td>${estado}</td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) { notify(err.message, true); }
+  }
+
+  /* ==================== BIBLIOTECARIO: MOSTRADOR ==================== */
+  async function cargarOpcionesPrestamo() {
+    try {
+      const { lectores, ejemplares, prestamos_abiertos } = await api('/prestamo-opciones');
+      const cargarOpciones = (id, filas, etiqueta, valor, texto) => {
+        const select = document.getElementById(id);
+        const anterior = select.value;
+        select.innerHTML = `<option value="">${etiqueta}</option>` + filas
+          .map(fila => `<option value="${esc(fila[valor])}">${esc(texto(fila))}</option>`)
+          .join('');
+        if (anterior) select.value = anterior;
+      };
+      cargarOpciones('prestamo-lector', lectores, 'Seleccione un lector elegible...', 'documento',
+        lector => `${lector.nombre} (${lector.documento})`);
+      cargarOpciones('prestamo-unidad', ejemplares, 'Seleccione un ejemplar disponible...', 'codigo_unit',
+        ejemplar => `${ejemplar.codigo_unit} — ${ejemplar.titulo}`);
+      cargarOpciones('devolucion-id', prestamos_abiertos, 'Seleccione un préstamo abierto...', 'id_prestamo',
+        prestamo => `#${prestamo.id_prestamo} — ${prestamo.nombre_lector}: ${prestamo.titulo} (${prestamo.codigo})`);
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function registrarPrestamo(e) {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      const documento = Number(document.getElementById('prestamo-lector').value);
+      const codigo_unit = document.getElementById('prestamo-unidad').value;
+      const res = await api('/prestamos', {
+        method: 'POST',
+        body: JSON.stringify({ documento, codigo_unit })
+      });
+      notify(`Préstamo registrado (ID: ${res.id_prestamo || 'OK'})`);
+      form.reset();
+      await cargarOpcionesPrestamo();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function registrarDevolucion(e) {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      const id_prestamo = Number(document.getElementById('devolucion-id').value);
+      await api('/devoluciones', {
+        method: 'POST',
+        body: JSON.stringify({ id_prestamo })
+      });
+      notify(`Devolución registrada para préstamo #${id_prestamo}`);
+      form.reset();
+      await cargarOpcionesPrestamo();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  /* ==================== BIBLIOTECARIO: LIBROS ==================== */
+  async function cargarCatalogosBiblio() {
+    try {
+      const res = await api('/catalogos-libros');
+      CATALOGOS_BIBLIO_CACHE = {
+        generos: Array.isArray(res.generos) ? res.generos : [],
+        editoriales: Array.isArray(res.editoriales) ? res.editoriales : []
+      };
+      ['generos', 'editoriales'].forEach(tipo => {
+        const select = document.getElementById(`lib-${tipo === 'generos' ? 'genero' : 'editorial'}`);
+        const seleccionado = select.value;
+        const opciones = CATALOGOS_BIBLIO_CACHE[tipo]
+          .map(item => `<option value="${esc(item[tipo === 'generos' ? 'id_genero' : 'id_editorial'])}">${esc(item.nombre)}</option>`)
+          .join('');
+        select.innerHTML = `<option value="">Seleccione...</option>${opciones}`;
+        if (seleccionado) select.value = seleccionado;
+      });
+      document.getElementById('tbody-generos-biblio').innerHTML = CATALOGOS_BIBLIO_CACHE.generos.length
+        ? CATALOGOS_BIBLIO_CACHE.generos.map(g => `<tr><td>${esc(g.id_genero)}</td><td>${esc(g.nombre)}</td></tr>`).join('')
+        : '<tr><td colspan="2">No hay géneros registrados</td></tr>';
+      document.getElementById('tbody-editoriales-biblio').innerHTML = CATALOGOS_BIBLIO_CACHE.editoriales.length
+        ? CATALOGOS_BIBLIO_CACHE.editoriales.map(e => `<tr><td>${esc(e.id_editorial)}</td><td>${esc(e.nombre)}</td></tr>`).join('')
+        : '<tr><td colspan="2">No hay editoriales registradas</td></tr>';
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function cargarLibrosBiblio() {
+    try {
+      const res = await api('/libros');
+      LIBROS_BIBLIO_CACHE = Array.isArray(res) ? res : (res.libros || res.datos || []);
+      const tbody = document.getElementById('tbody-libros-biblio');
+      if (!LIBROS_BIBLIO_CACHE.length) {
+        tbody.innerHTML = '<tr><td colspan="8">No hay libros registrados</td></tr>';
+        return;
+      }
+      tbody.innerHTML = LIBROS_BIBLIO_CACHE.map((l, idx) => {
+        const inactivo = l.activo === false;
+        return `
+        <tr>
+          <td>${esc(l.codigo)}</td>
+          <td>${esc(l.isbn)}</td>
+          <td>${esc(l.titulo)}</td>
+          <td>${esc(l.edicion)}</td>
+          <td>${esc(l.genero)}</td>
+          <td>${esc(l.editorial)}</td>
+          <td>${badgeActivo(l.activo)}</td>
+          <td>
+            <button type="button" class="secondary sm" onclick="editarLibro(${idx})">Editar</button>
+            ${inactivo ? '<span class="badge badge-warn">Reactivación no disponible</span>' : `<button type="button" class="danger sm" onclick="toggleLibro(${idx})">Inactivar</button>`}
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (err) { notify(err.message, true); }
+  }
+
+  function editarLibro(idx) {
+    const l = LIBROS_BIBLIO_CACHE[idx];
+    if (!l) return;
+    document.getElementById('lib-editando').value = l.codigo;
+    document.getElementById('lib-isbn').value = l.isbn || '';
+    document.getElementById('lib-isbn').disabled = true;
+    document.getElementById('lib-titulo').value = l.titulo || '';
+    document.getElementById('lib-edicion').value = l.edicion || '';
+    document.getElementById('lib-genero').value =
+      CATALOGOS_BIBLIO_CACHE.generos.find(g => g.nombre === l.genero)?.id_genero || '';
+    document.getElementById('lib-editorial').value =
+      CATALOGOS_BIBLIO_CACHE.editoriales.find(e => e.nombre === l.editorial)?.id_editorial || '';
+    document.getElementById('lib-autor').value = autoresTxt(l);
+    document.getElementById('biblio-libros').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function limpiarFormLibro() {
+    document.getElementById('lib-editando').value = '';
+    document.getElementById('lib-isbn').disabled = false;
+    ['isbn', 'titulo', 'edicion', 'genero', 'editorial', 'autor']
+      .forEach(id => { document.getElementById('lib-' + id).value = ''; });
+  }
+
+  async function guardarLibro(e) {
+    e.preventDefault();
+    const codigo = document.getElementById('lib-editando').value;
+    const editando = Boolean(codigo);
+    const isbn = document.getElementById('lib-isbn').value.replace(/[\s-]/g, '');
+    if (!/^\d{13}$/.test(isbn)) {
+      notify('El ISBN debe tener exactamente 13 dígitos', true);
+      return;
+    }
+    const body = {
+      isbn,
+      titulo: document.getElementById('lib-titulo').value.trim(),
+      edicion: document.getElementById('lib-edicion').value.trim(),
+      id_genero: Number(document.getElementById('lib-genero').value),
+      id_editorial: Number(document.getElementById('lib-editorial').value),
+      autores: document.getElementById('lib-autor').value
+        .split(',').map(a => a.trim()).filter(Boolean)
+    };
+    try {
+      if (editando) {
+        await api(`/libros/${codigo}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Libro actualizado');
+      } else {
+        await api('/libros', { method: 'POST', body: JSON.stringify(body) });
+        notify('Libro creado');
+      }
+      limpiarFormLibro();
+      cargarLibrosBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function toggleLibro(idx) {
+    const l = LIBROS_BIBLIO_CACHE[idx];
+    if (!l || l.activo === false) return;
+    try {
+      await api(`/libros/${l.codigo}`, { method: 'PATCH', body: JSON.stringify({ activo: false }) });
+      notify('Libro inactivado');
+      cargarLibrosBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  /* ==================== BIBLIOTECARIO: LECTORES ==================== */
+  async function cargarLectoresBiblio() {
+    try {
+      const res = await api('/lectores');
+      LECTORES_CACHE = Array.isArray(res) ? res : (res.lectores || res.datos || []);
+      const tbody = document.getElementById('tbody-lectores-biblio');
+      if (!LECTORES_CACHE.length) {
+        tbody.innerHTML = '<tr><td colspan="6">No hay lectores registrados</td></tr>';
+        return;
+      }
+      tbody.innerHTML = LECTORES_CACHE.map((l, idx) => `
+        <tr>
+          <td>${esc(l.documento)}</td>
+          <td>${esc(l.nombre)}</td>
+          <td>${esc(l.correo)}</td>
+          <td>${esc(l.telefono)}</td>
+          <td>${badgeActivo(l.activo)}</td>
+          <td>
+            <button type="button" class="secondary sm" onclick="editarLector(${idx})">Editar</button>
+            ${l.activo === false ? '<span class="badge badge-warn">Reactivación no disponible</span>' : `<button type="button" class="danger sm" onclick="toggleLector(${idx})">Inactivar</button>`}
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) { notify(err.message, true); }
+  }
+
+  function editarLector(idx) {
+    const l = LECTORES_CACHE[idx];
+    if (!l) return;
+    document.getElementById('lec-editando').value = '1';
+    document.getElementById('lec-doc').value = l.documento;
+    document.getElementById('lec-doc').disabled = true;
+    document.getElementById('lec-usuario-wrap').classList.add('hidden');
+    document.getElementById('lec-usuario').required = false;
+    document.getElementById('lec-pass-wrap').classList.add('hidden');
+    document.getElementById('lec-pass').required = false;
+    document.getElementById('lec-nombre').value = l.nombre || '';
+    document.getElementById('lec-correo').value = l.correo || '';
+    document.getElementById('lec-tel').value = l.telefono || '';
+    document.getElementById('lec-pass').value = '';
+    document.getElementById('biblio-lectores').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function limpiarFormLector() {
+    document.getElementById('lec-editando').value = '0';
+    document.getElementById('lec-doc').disabled = false;
+    document.getElementById('lec-usuario-wrap').classList.remove('hidden');
+    document.getElementById('lec-usuario').required = true;
+    document.getElementById('lec-pass-wrap').classList.remove('hidden');
+    document.getElementById('lec-pass').required = true;
+    ['doc', 'usuario', 'nombre', 'correo', 'tel', 'pass']
+      .forEach(id => { document.getElementById('lec-' + id).value = ''; });
+  }
+
+  async function guardarLector(e) {
+    e.preventDefault();
+    const editando = document.getElementById('lec-editando').value === '1';
+    const documento = Number(document.getElementById('lec-doc').value);
+    if (!Number.isInteger(documento) || documento <= 0) {
+      notify('El documento debe ser un número válido', true);
+      return;
+    }
+    const body = {
+      usuario: document.getElementById('lec-usuario').value.trim(),
+      nombre: document.getElementById('lec-nombre').value.trim(),
+      correo: document.getElementById('lec-correo').value.trim(),
+      telefono: document.getElementById('lec-tel').value.trim()
+    };
+    const pass = document.getElementById('lec-pass').value;
+    try {
+      if (editando) {
+        delete body.usuario;
+        await api(`/lectores/${documento}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Lector actualizado');
+      } else {
+        body.contrasena = pass;
+        await api('/lectores', { method: 'POST', body: JSON.stringify({ documento, ...body }) });
+        notify('Lector registrado');
+      }
+      limpiarFormLector();
+      cargarLectoresBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function toggleLector(idx) {
+    const l = LECTORES_CACHE[idx];
+    if (!l || l.activo === false) return;
+    try {
+      await api(`/lectores/${l.documento}`, { method: 'PATCH', body: JSON.stringify({ activo: false }) });
+      notify('Lector inactivado');
+      cargarLectoresBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  /* ==================== ADMINISTRADOR ==================== */
+  async function cargarCuentasAdmin() {
+    try {
+      const res = await api('/cuentas');
+      const lista = Array.isArray(res) ? res : (res.cuentas || res.datos || []);
+      const tbody = document.getElementById('tbody-cuentas-admin');
+      if (!lista.length) {
+        tbody.innerHTML = '<tr><td colspan="6">No hay cuentas registradas</td></tr>';
+        return;
+      }
+      tbody.innerHTML = lista.map(c => `
+        <tr>
+          <td>${esc(c.id_cuenta)}</td>
+          <td>${esc(c.id_empleado)}</td>
+          <td>${esc(c.login_nombre || c.usuario)}</td>
+          <td>${esc(c.nombre)}</td>
+          <td>${c.activo ? '<span class="badge badge-ok">Activa</span>' : '<span class="badge badge-warn">Desactivada</span>'}</td>
+          <td>
+            ${c.activo
+              ? `<button type="button" class="danger sm" onclick="toggleCuenta(${Number(c.id_cuenta)})">Desactivar</button>`
+              : '<span class="badge badge-warn">Reactivación no disponible</span>'}
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function crearBibliotecario(e) {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      await api('/cuentas', {
+        method: 'POST',
+        body: JSON.stringify({
+          usuario: document.getElementById('adm-user').value.trim(),
+          nombre: document.getElementById('adm-nombre').value.trim(),
+          contrasena: document.getElementById('adm-pass').value
+        })
+      });
+      notify('Cuenta de bibliotecario creada');
+      form.reset();
+      cargarCuentasAdmin();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function toggleCuenta(id) {
+    try {
+      await api(`/cuentas/${id}`, { method: 'PATCH', body: JSON.stringify({ activa: false }) });
+      notify('Cuenta desactivada');
+      cargarCuentasAdmin();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  /* ==================== AUDITOR ==================== */
+  async function cargarReporte(slug, btn) {
+    if (btn) {
+      btn.parentElement.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    const titulos = {
+      'top-libros': 'Top 20 Libros Más Prestados',
+      'lectores-que-mas-leen': 'Usuarios que Más Libros Han Leído',
+      'top-lectores': 'Usuarios que Más Libros Han Leído',
+      'morosos': 'Lista de Usuarios Morosos',
+      'avisos-mora': 'Notificación de Préstamos en Mora'
+    };
+    document.getElementById('titulo-reporte').textContent = titulos[slug] || slug;
+
+    try {
+      const res = await api(`/reportes/${slug}`);
+      const filas = Array.isArray(res) ? res : (res.datos || res.filas || res.resultados || []);
+      REPORTE_CACHE = filas;
+      if (!filas.length) {
+        document.getElementById('thead-reporte').innerHTML = '';
+        document.getElementById('tbody-reporte').innerHTML = '<tr><td>Sin registros para este reporte.</td></tr>';
+        return;
+      }
+      const cols = Object.keys(filas[0]);
+      const esAviso = slug === 'avisos-mora';
+
+      document.getElementById('thead-reporte').innerHTML =
+        '<tr>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + (esAviso ? '<th>Acción</th>' : '') + '</tr>';
+
+      document.getElementById('tbody-reporte').innerHTML = filas.map((f, idx) =>
+        '<tr>' +
+        cols.map(c => `<td>${esc(f[c])}</td>`).join('') +
+        (esAviso ? `<td><button type="button" class="sm" onclick="notificarMora(${idx})">Registrar aviso (simulado)</button></td>` : '') +
+        '</tr>'
+      ).join('');
+    } catch (err) { notify(err.message, true); }
+  }
+
+  function notificarMora(idx) {
+    const f = REPORTE_CACHE[idx] || {};
+    notify(`Aviso simulado registrado para ${f.nombre_lector || f.correo || 'el lector'}`);
+  }
+</script>
+</body>
+</html>

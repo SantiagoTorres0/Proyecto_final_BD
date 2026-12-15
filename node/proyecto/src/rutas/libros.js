@@ -42,6 +42,24 @@ rutasLibros.get('/libros', requiere('lector', 'bibliotecario'), async (req, res)
 
 /**
  * @openapi
+ * /catalogos-libros:
+ *   get:
+ *     tags: [Libros]
+ *     summary: Consultar los géneros y editoriales (solo bibliotecario)
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "Catálogos con sus identificadores" }
+ */
+rutasLibros.get('/catalogos-libros', requiere('bibliotecario'), async (req, res) => {
+  const [generos, editoriales] = await Promise.all([
+    req.db.query('SELECT id_genero, nombre FROM biblioteca.genero ORDER BY id_genero'),
+    req.db.query('SELECT id_editorial, nombre FROM biblioteca.editorial ORDER BY id_editorial'),
+  ]);
+  res.json({ generos: generos.rows, editoriales: editoriales.rows });
+});
+
+/**
+ * @openapi
  * /libros/{codigo}:
  *   get:
  *     tags: [Libros]
@@ -80,20 +98,21 @@ rutasLibros.get('/libros/:codigo', requiere('lector', 'bibliotecario'), async (r
  *         application/json:
  *           schema:
  *             type: object
- *             required: [isbn, titulo, edicion, id_genero, id_editorial]
+ *             required: [isbn, titulo, edicion, id_genero, id_editorial, autores]
  *             properties:
  *               isbn: { type: string, example: "9780000000999" }
  *               titulo: { type: string, example: "Pedro Páramo" }
  *               edicion: { type: string, example: "1ra" }
  *               id_genero: { type: integer, example: 1 }
  *               id_editorial: { type: integer, example: 1 }
+ *               autores: { type: array, items: { type: string }, example: ["Gabriel García Márquez"] }
  *     responses:
  *       201: { description: "Libro creado; el código se deriva del ISBN" }
  *       400: { description: "ISBN o datos no válidos" }
  *       409: { description: "Código o ISBN duplicado" }
  */
 rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
-  const { isbn, titulo, edicion, id_genero, id_editorial } = req.body ?? {};
+  const { isbn, titulo, edicion, id_genero, id_editorial, autores } = req.body ?? {};
 
   if (typeof isbn !== 'string' || !/^\d{13}$/.test(isbn)) {
     return res.status(400).json({ error: 'El ISBN debe tener 13 dígitos' });
@@ -104,16 +123,31 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
   if (!Number.isInteger(id_genero) || !Number.isInteger(id_editorial)) {
     return res.status(400).json({ error: 'id_genero e id_editorial deben ser enteros' });
   }
+  if (!Array.isArray(autores) || autores.length === 0
+      || autores.some((autor) => typeof autor !== 'string' || !texto(autor))) {
+    return res.status(400).json({ error: 'Se requiere al menos un autor válido' });
+  }
 
   // El código sale del ISBN (últimos 9 dígitos como entero), igual que en la carga.
   const codigo = Number(isbn.slice(-9));
-  const { rows } = await req.db.query(
-    `INSERT INTO biblioteca.libro (codigo, isbn, titulo, edicion, id_genero, id_editorial)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
-    [codigo, isbn, titulo, edicion, id_genero, id_editorial]
-  );
-  res.status(201).json(rows[0]);
+  const client = await req.db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `INSERT INTO biblioteca.libro (codigo, isbn, titulo, edicion, id_genero, id_editorial)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
+      [codigo, isbn, titulo.trim(), edicion.trim(), id_genero, id_editorial]
+    );
+    await guardarAutores(client, codigo, autores);
+    await client.query('COMMIT');
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 });
 
 /**
@@ -146,7 +180,7 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
  *       404: { description: "Libro no encontrado" }
  */
 rutasLibros.patch('/libros/:codigo', requiere('bibliotecario'), async (req, res) => {
-  const { titulo, edicion, id_genero, id_editorial, activo } = req.body ?? {};
+  const { titulo, edicion, id_genero, id_editorial, activo, autores } = req.body ?? {};
 
   // Lista blanca: codigo e isbn no se pueden cambiar.
   if (titulo === undefined && edicion === undefined && id_genero === undefined
@@ -163,28 +197,67 @@ rutasLibros.patch('/libros/:codigo', requiere('bibliotecario'), async (req, res)
   if (activo !== undefined && activo !== false) {
     return res.status(400).json({ error: 'Solo se admite "activo": false; reactivar no está disponible' });
   }
-
-  // COALESCE conserva el valor actual de los campos que no llegan en la petición.
-  const { rows } = await req.db.query(
-    `UPDATE biblioteca.libro
-        SET titulo       = COALESCE($2, titulo),
-            edicion      = COALESCE($3, edicion),
-            id_genero    = COALESCE($4, id_genero),
-            id_editorial = COALESCE($5, id_editorial),
-            activo       = COALESCE($6, activo)
-      WHERE codigo = $1
-      RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
-    [
-      req.params.codigo,
-      titulo ?? null,
-      edicion ?? null,
-      id_genero ?? null,
-      id_editorial ?? null,
-      activo ?? null,
-    ]
-  );
-  if (rows.length === 0) {
-    return res.status(404).json({ error: 'Libro no encontrado' });
+  if (autores !== undefined && (!Array.isArray(autores) || autores.length === 0
+      || autores.some((autor) => typeof autor !== 'string' || !texto(autor)))) {
+    return res.status(400).json({ error: 'Se requiere al menos un autor válido' });
   }
-  res.json(rows[0]);
+
+  const client = await req.db.connect();
+  try {
+    await client.query('BEGIN');
+    // COALESCE conserva el valor actual de los campos que no llegan en la petición.
+    const { rows } = await client.query(
+      `UPDATE biblioteca.libro
+          SET titulo       = COALESCE($2, titulo),
+              edicion      = COALESCE($3, edicion),
+              id_genero    = COALESCE($4, id_genero),
+              id_editorial = COALESCE($5, id_editorial),
+              activo       = COALESCE($6, activo)
+        WHERE codigo = $1
+        RETURNING codigo, isbn, titulo, edicion, id_genero, id_editorial, activo`,
+      [
+        req.params.codigo,
+        titulo?.trim() ?? null,
+        edicion?.trim() ?? null,
+        id_genero ?? null,
+        id_editorial ?? null,
+        activo ?? null,
+      ]
+    );
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Libro no encontrado' });
+    }
+    if (autores !== undefined) {
+      await guardarAutores(client, Number(req.params.codigo), autores);
+    }
+    await client.query('COMMIT');
+    res.json(rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 });
+
+async function guardarAutores(client, codigo, autores) {
+  const nombres = [...new Set(autores.map((autor) => autor.trim()))];
+  if (!nombres.length) {
+    throw Object.assign(new Error('Se requiere al menos un autor válido'), { code: '22023' });
+  }
+
+  await client.query('DELETE FROM biblioteca.libro_autor WHERE codigo_libro = $1', [codigo]);
+  for (const nombre of nombres) {
+    const { rows } = await client.query(
+      `INSERT INTO biblioteca.autor (nombre) VALUES ($1)
+       ON CONFLICT (nombre) DO UPDATE SET nombre = EXCLUDED.nombre
+       RETURNING id_autor`,
+      [nombre]
+    );
+    await client.query(
+      'INSERT INTO biblioteca.libro_autor (codigo_libro, id_autor) VALUES ($1, $2)',
+      [codigo, rows[0].id_autor]
+    );
+  }
+}
