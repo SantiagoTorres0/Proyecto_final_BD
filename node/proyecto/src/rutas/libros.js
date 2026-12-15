@@ -24,11 +24,44 @@ const escaparLike = (s) => s.replace(/[\\%_]/g, '\\$&');
  */
 rutasLibros.get('/libros', requiere('lector', 'bibliotecario'), async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (req.sesion.perfil === 'bibliotecario') {
+    const sql = q
+      ? `SELECT l.codigo, l.isbn, l.titulo, l.edicion, l.activo,
+                g.nombre AS genero, e.nombre AS editorial,
+                COALESCE(array_agg(DISTINCT a.nombre)
+                  FILTER (WHERE a.id_autor IS NOT NULL), ARRAY[]::varchar[]) AS autores
+           FROM biblioteca.libro l
+           JOIN biblioteca.genero g ON g.id_genero = l.id_genero
+           JOIN biblioteca.editorial e ON e.id_editorial = l.id_editorial
+           LEFT JOIN biblioteca.libro_autor la ON la.codigo_libro = l.codigo
+           LEFT JOIN biblioteca.autor a ON a.id_autor = la.id_autor
+          WHERE l.titulo ILIKE $1
+             OR l.isbn = $2
+             OR EXISTS (SELECT 1 FROM biblioteca.libro_autor x
+                         JOIN biblioteca.autor ax ON ax.id_autor = x.id_autor
+                        WHERE x.codigo_libro = l.codigo AND ax.nombre ILIKE $1)
+          GROUP BY l.codigo, l.isbn, l.titulo, l.edicion, l.activo, g.nombre, e.nombre
+          ORDER BY l.titulo`
+      : `SELECT l.codigo, l.isbn, l.titulo, l.edicion, l.activo,
+                g.nombre AS genero, e.nombre AS editorial,
+                COALESCE(array_agg(DISTINCT a.nombre)
+                  FILTER (WHERE a.id_autor IS NOT NULL), ARRAY[]::varchar[]) AS autores
+           FROM biblioteca.libro l
+           JOIN biblioteca.genero g ON g.id_genero = l.id_genero
+           JOIN biblioteca.editorial e ON e.id_editorial = l.id_editorial
+           LEFT JOIN biblioteca.libro_autor la ON la.codigo_libro = l.codigo
+           LEFT JOIN biblioteca.autor a ON a.id_autor = la.id_autor
+          GROUP BY l.codigo, l.isbn, l.titulo, l.edicion, l.activo, g.nombre, e.nombre
+          ORDER BY l.titulo`;
+    const params = q ? [`%${escaparLike(q)}%`, q] : [];
+    const { rows } = await req.db.query(sql, params);
+    return res.json(rows);
+  }
+
   if (!q) {
     const { rows } = await req.db.query('SELECT * FROM biblioteca.catalogo_libros ORDER BY titulo');
     return res.json(rows);
   }
-
   const { rows } = await req.db.query(
     `SELECT * FROM biblioteca.catalogo_libros
       WHERE titulo ILIKE $1
