@@ -7,6 +7,56 @@ const texto = (v) => typeof v === 'string' && v.trim() !== '';
 
 /**
  * @openapi
+ * /prestamo-opciones:
+ *   get:
+ *     tags: [Préstamos]
+ *     summary: Consultar opciones elegibles para el mostrador (solo bibliotecario)
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "Lectores elegibles, ejemplares disponibles y préstamos abiertos" }
+ */
+rutasPrestamos.get('/prestamo-opciones', requiere('bibliotecario'), async (req, res) => {
+  const [lectores, ejemplares, prestamosAbiertos] = await Promise.all([
+    req.db.query(
+      `SELECT l.documento, l.nombre
+         FROM biblioteca.lector l
+        WHERE l.activo
+          AND NOT EXISTS (
+            SELECT 1 FROM biblioteca.v_prestamo_en_mora m WHERE m.id_lector = l.documento
+          )
+          AND (
+            SELECT count(*) FROM biblioteca.prestamo p
+             WHERE p.id_lector = l.documento AND p.fecha_devolucion IS NULL
+          ) < 3
+        ORDER BY l.nombre`
+    ),
+    req.db.query(
+      `SELECT u.codigo_unit, l.titulo
+         FROM biblioteca.v_unidad vu
+         JOIN biblioteca.unidad u ON u.codigo_unit = vu.codigo_unit
+         JOIN biblioteca.libro l ON l.codigo = u.codigo_libro
+        WHERE vu.disponibilidad AND l.activo
+        ORDER BY l.titulo, u.codigo_unit`
+    ),
+    req.db.query(
+      `SELECT p.id_prestamo, p.id_lector, l.nombre AS nombre_lector, p.codigo, b.titulo
+         FROM biblioteca.prestamo p
+         JOIN biblioteca.lector l ON l.documento = p.id_lector
+         JOIN biblioteca.unidad u ON u.codigo_unit = p.codigo
+         JOIN biblioteca.libro b ON b.codigo = u.codigo_libro
+        WHERE p.fecha_devolucion IS NULL
+        ORDER BY p.id_prestamo`
+    ),
+  ]);
+  res.json({
+    lectores: lectores.rows,
+    ejemplares: ejemplares.rows,
+    prestamos_abiertos: prestamosAbiertos.rows,
+  });
+});
+
+/**
+ * @openapi
  * /prestamos:
  *   get:
  *     tags: [Préstamos]
