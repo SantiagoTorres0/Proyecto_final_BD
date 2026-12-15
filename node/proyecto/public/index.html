@@ -198,12 +198,27 @@
         </form>
 
         <h4>Catálogo Registrado</h4>
-        <table>
-          <thead>
-            <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th><th>Acciones</th></tr>
-          </thead>
-          <tbody id="tbody-libros-biblio"></tbody>
-        </table>
+        <div class="tabs" style="margin-top:8px;">
+          <button type="button" class="tab active" onclick="mostrarSubCatalogoLibros('activos', this)">Libros Activos</button>
+          <button type="button" class="tab" onclick="mostrarSubCatalogoLibros('inactivos', this)">Libros Inactivos</button>
+        </div>
+
+        <div id="libros-biblio-activos">
+          <table>
+            <thead>
+              <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th><th>Acciones</th></tr>
+            </thead>
+            <tbody id="tbody-libros-activos-biblio"></tbody>
+          </table>
+        </div>
+        <div id="libros-biblio-inactivos" class="hidden">
+          <table>
+            <thead>
+              <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th><th>Acciones</th></tr>
+            </thead>
+            <tbody id="tbody-libros-inactivos-biblio"></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- Subpestaña Catálogos -->
@@ -306,6 +321,7 @@
   let PERFIL = '';
   let CATALOGO_CACHE = [];
   let LIBROS_BIBLIO_CACHE = [];
+  let LIBROS_BIBLIO_FILTRO = 'activos';
   let CATALOGOS_BIBLIO_CACHE = { generos: [], editoriales: [] };
   let LECTORES_CACHE = [];
   let REPORTE_CACHE = [];
@@ -569,33 +585,51 @@
     try {
       const res = await api('/libros');
       LIBROS_BIBLIO_CACHE = Array.isArray(res) ? res : (res.libros || res.datos || []);
-      const tbody = document.getElementById('tbody-libros-biblio');
-      if (!LIBROS_BIBLIO_CACHE.length) {
-        tbody.innerHTML = '<tr><td colspan="8">No hay libros registrados</td></tr>';
-        return;
-      }
-      tbody.innerHTML = LIBROS_BIBLIO_CACHE.map((l, idx) => {
-        const inactivo = l.activo === false;
-        return `
-        <tr>
-          <td>${esc(l.codigo)}</td>
-          <td>${esc(l.isbn)}</td>
-          <td>${esc(l.titulo)}</td>
-          <td>${esc(l.edicion)}</td>
-          <td>${esc(l.genero)}</td>
-          <td>${esc(l.editorial)}</td>
-          <td>${badgeActivo(l.activo)}</td>
-          <td>
-            <button type="button" class="secondary sm" onclick="editarLibro(${idx})">Editar</button>
-            ${inactivo ? '<span class="badge badge-warn">Reactivación no disponible</span>' : `<button type="button" class="danger sm" onclick="toggleLibro(${idx})">Inactivar</button>`}
-          </td>
-        </tr>`;
-      }).join('');
+      renderizarLibrosBiblio();
     } catch (err) { notify(err.message, true); }
   }
 
-  function editarLibro(idx) {
-    const l = LIBROS_BIBLIO_CACHE[idx];
+  function mostrarSubCatalogoLibros(filtro, btn) {
+    LIBROS_BIBLIO_FILTRO = filtro;
+    if (btn) {
+      btn.parentElement.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    document.getElementById('libros-biblio-activos').classList.toggle('hidden', filtro !== 'activos');
+    document.getElementById('libros-biblio-inactivos').classList.toggle('hidden', filtro !== 'inactivos');
+  }
+
+  function renderizarLibrosBiblio() {
+    const activos = LIBROS_BIBLIO_CACHE.filter(l => l.activo !== false);
+    const inactivos = LIBROS_BIBLIO_CACHE.filter(l => l.activo === false);
+
+    const renderFila = (l, inactivo) => `
+      <tr>
+        <td>${esc(l.codigo)}</td>
+        <td>${esc(l.isbn)}</td>
+        <td>${esc(l.titulo)}</td>
+        <td>${esc(l.edicion)}</td>
+        <td>${esc(l.genero)}</td>
+        <td>${esc(l.editorial)}</td>
+        <td>${badgeActivo(l.activo)}</td>
+        <td>
+          <button type="button" class="secondary sm" onclick="editarLibro(${l.codigo})">Editar</button>
+          ${inactivo
+            ? '<span class="badge badge-warn">Reactivación no disponible</span>'
+            : `<button type="button" class="danger sm" onclick="toggleLibro(${l.codigo})">Inactivar</button>`}
+        </td>
+      </tr>`;
+
+    document.getElementById('tbody-libros-activos-biblio').innerHTML = activos.length
+      ? activos.map(l => renderFila(l, false)).join('')
+      : '<tr><td colspan="8">No hay libros activos</td></tr>';
+    document.getElementById('tbody-libros-inactivos-biblio').innerHTML = inactivos.length
+      ? inactivos.map(l => renderFila(l, true)).join('')
+      : '<tr><td colspan="8">No hay libros inactivos</td></tr>';
+  }
+
+  function editarLibro(codigo) {
+    const l = LIBROS_BIBLIO_CACHE.find(item => String(item.codigo) === String(codigo));
     if (!l) return;
     document.getElementById('lib-editando').value = l.codigo;
     document.getElementById('lib-isbn').value = l.isbn || '';
@@ -648,8 +682,8 @@
     } catch (err) { notify(err.message, true); }
   }
 
-  async function toggleLibro(idx) {
-    const l = LIBROS_BIBLIO_CACHE[idx];
+  async function toggleLibro(codigo) {
+    const l = LIBROS_BIBLIO_CACHE.find(item => String(item.codigo) === String(codigo));
     if (!l || l.activo === false) return;
     try {
       await api(`/libros/${l.codigo}`, { method: 'PATCH', body: JSON.stringify({ activo: false }) });
