@@ -139,13 +139,18 @@ rutasLibros.get('/libros/:codigo', requiere('lector', 'bibliotecario'), async (r
  *               id_genero: { type: integer, example: 1 }
  *               id_editorial: { type: integer, example: 1 }
  *               autores: { type: array, items: { type: string }, example: ["Gabriel García Márquez"] }
+ *               ejemplares: { type: integer, example: 2, minimum: 1, maximum: 100, description: "Ejemplares que se crean con el libro (1 por defecto)" }
  *     responses:
  *       201: { description: "Libro creado; el código se deriva del ISBN" }
  *       400: { description: "ISBN o datos no válidos" }
  *       409: { description: "Código o ISBN duplicado" }
  */
 rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
-  const { isbn, titulo, edicion, id_genero, id_editorial, autores } = req.body ?? {};
+  const { isbn, titulo, edicion, id_genero, id_editorial, autores, ejemplares } = req.body ?? {};
+  const cantidadEjemplares = ejemplares === undefined ? 1 : ejemplares;
+  if (!Number.isInteger(cantidadEjemplares) || cantidadEjemplares < 1 || cantidadEjemplares > 100) {
+    return res.status(400).json({ error: 'ejemplares debe ser un entero entre 1 y 100' });
+  }
 
   if (typeof isbn !== 'string' || !/^\d{13}$/.test(isbn)) {
     return res.status(400).json({ error: 'El ISBN debe tener 13 dígitos' });
@@ -173,6 +178,7 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
       [codigo, isbn, titulo.trim(), edicion.trim(), id_genero, id_editorial]
     );
     await guardarAutores(client, codigo, autores);
+    await client.query('SELECT * FROM biblioteca.agregar_ejemplares($1, $2)', [codigo, cantidadEjemplares]);
     await client.query('COMMIT');
     res.status(201).json(rows[0]);
   } catch (err) {
@@ -294,3 +300,111 @@ async function guardarAutores(client, codigo, autores) {
     );
   }
 }
+
+/**
+ * @openapi
+ * /libros/{codigo}/ejemplares:
+ *   post:
+ *     tags: [Libros]
+ *     summary: Registrar ejemplares nuevos de un libro existente (solo bibliotecario)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: codigo
+ *         required: true
+ *         schema: { type: integer }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [cantidad]
+ *             properties:
+ *               cantidad: { type: integer, example: 3, minimum: 1, maximum: 100 }
+ *     responses:
+ *       201: { description: "Ejemplares creados; se devuelven sus códigos" }
+ *       400: { description: "Cantidad no válida" }
+ *       404: { description: "Libro no encontrado" }
+ *       422: { description: "El libro está inactivo" }
+ */
+rutasLibros.post('/libros/:codigo/ejemplares', requiere('bibliotecario'), async (req, res) => {
+  const cantidad = req.body?.cantidad;
+  if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100) {
+    return res.status(400).json({ error: 'cantidad debe ser un entero entre 1 y 100' });
+  }
+  const { rows } = await req.db.query(
+    'SELECT * FROM biblioteca.agregar_ejemplares($1, $2)',
+    [req.params.codigo, cantidad]
+  );
+  res.status(201).json({
+    codigo: Number(req.params.codigo),
+    ejemplares: rows.map((fila) => Object.values(fila)[0]),
+  });
+});
+
+/**
+ * @openapi
+ * /catalogos-libros/editoriales:
+ *   post:
+ *     tags: [Libros]
+ *     summary: Registrar una editorial nueva (solo bibliotecario)
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [nombre]
+ *             properties:
+ *               nombre: { type: string, example: "Shueisha" }
+ *     responses:
+ *       201: { description: "Editorial registrada" }
+ *       400: { description: "Nombre no válido" }
+ *       409: { description: "La editorial ya existe" }
+ */
+rutasLibros.post('/catalogos-libros/editoriales', requiere('bibliotecario'), async (req, res) => {
+  const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre.trim() : '';
+  if (nombre.length < 2 || nombre.length > 100) {
+    return res.status(400).json({ error: 'El nombre debe tener entre 2 y 100 caracteres' });
+  }
+  const { rows } = await req.db.query(
+    'INSERT INTO biblioteca.editorial (nombre) VALUES ($1) RETURNING id_editorial, nombre',
+    [nombre]
+  );
+  res.status(201).json(rows[0]);
+});
+
+/**
+ * @openapi
+ * /catalogos-libros/generos:
+ *   post:
+ *     tags: [Libros]
+ *     summary: Registrar un género nuevo (solo bibliotecario)
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [nombre]
+ *             properties:
+ *               nombre: { type: string, example: "Novela gráfica" }
+ *     responses:
+ *       201: { description: "Género registrado" }
+ *       400: { description: "Nombre no válido" }
+ *       409: { description: "El género ya existe" }
+ */
+rutasLibros.post('/catalogos-libros/generos', requiere('bibliotecario'), async (req, res) => {
+  const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre.trim() : '';
+  if (nombre.length < 2 || nombre.length > 100) {
+    return res.status(400).json({ error: 'El nombre debe tener entre 2 y 100 caracteres' });
+  }
+  const { rows } = await req.db.query(
+    'INSERT INTO biblioteca.genero (nombre) VALUES ($1) RETURNING id_genero, nombre',
+    [nombre]
+  );
+  res.status(201).json(rows[0]);
+});

@@ -557,3 +557,63 @@ TO biblioteca_auditor;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA biblioteca REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE biblioteca_fn_owner IN SCHEMA biblioteca REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
+-- =====================================================================
+-- Ejemplares y catálogos de libros (bibliotecario)
+-- =====================================================================
+-- El dueño de funciones inserta ejemplares; el bibliotecario ya no necesita
+-- INSERT directo sobre unidad (toda alta pasa por la función).
+GRANT INSERT (codigo_unit, codigo_libro) ON biblioteca.unidad TO biblioteca_fn_owner;
+REVOKE INSERT (codigo_unit, codigo_libro) ON biblioteca.unidad FROM biblioteca_bibliotecario;
+GRANT SELECT ON biblioteca.editorial, biblioteca.genero TO biblioteca_bibliotecario;
+
+CREATE OR REPLACE FUNCTION biblioteca.agregar_ejemplares(p_codigo_libro integer, p_cantidad integer)
+RETURNS SETOF varchar
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_activo boolean;
+  v_ultimo integer;
+  v_codigo varchar;
+  i integer;
+BEGIN
+  IF p_cantidad IS NULL OR p_cantidad < 1 OR p_cantidad > 100 THEN
+    RAISE EXCEPTION 'La cantidad de ejemplares debe estar entre 1 y 100'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT l.activo INTO v_activo
+    FROM biblioteca.libro AS l
+   WHERE l.codigo = p_codigo_libro;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'El libro % no existe', p_codigo_libro USING ERRCODE = 'BP008';
+  END IF;
+  IF NOT v_activo THEN
+    RAISE EXCEPTION 'El libro % está inactivo', p_codigo_libro USING ERRCODE = 'BP007';
+  END IF;
+
+  -- Serializa la numeración de ejemplares de un mismo libro
+  PERFORM pg_advisory_xact_lock(hashtext('biblioteca.ejemplares:' || p_codigo_libro));
+
+  SELECT COALESCE(MAX(split_part(u.codigo_unit, '-', 3)::integer), 0) INTO v_ultimo
+    FROM biblioteca.unidad AS u
+   WHERE u.codigo_libro = p_codigo_libro;
+
+  FOR i IN 1..p_cantidad LOOP
+    v_codigo := format('U-%s-%s',
+      CASE WHEN length(p_codigo_libro::text) < 3
+           THEN lpad(p_codigo_libro::text, 3, '0')
+           ELSE p_codigo_libro::text END,
+      v_ultimo + i);
+    INSERT INTO biblioteca.unidad (codigo_unit, codigo_libro)
+    VALUES (v_codigo, p_codigo_libro);
+    RETURN NEXT v_codigo;
+  END LOOP;
+END
+$function$;
+
+ALTER FUNCTION biblioteca.agregar_ejemplares(integer, integer) OWNER TO biblioteca_fn_owner;
+REVOKE EXECUTE ON FUNCTION biblioteca.agregar_ejemplares(integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION biblioteca.agregar_ejemplares(integer, integer) TO biblioteca_bibliotecario;

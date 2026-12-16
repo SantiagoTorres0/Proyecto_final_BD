@@ -68,7 +68,7 @@
 
       <p class="login-pie">
         Si tiene algún inconveniente, solicite su clave por correo electrónico a
-        <a href="mailto:biblioteca@ejemplo.edu.co">biblioteca@ejemplo.edu.co</a>.
+        <a href="mailto:evan.arregoces@correounivalle.edu.co">BIBOAMR2026@correo-ejemplo.edu.co</a>.
       </p>
     </div>
   </section>
@@ -158,6 +158,7 @@
           <div><label>Género</label><select id="lib-genero" required><option value="">Cargando géneros...</option></select></div>
           <div><label>Editorial</label><select id="lib-editorial" required><option value="">Cargando editoriales...</option></select></div>
           <div><label>Autor(es) (separados por coma)</label><input id="lib-autor" required placeholder="Ej: Gabriel García Márquez" /></div>
+          <div id="lib-ejemplares-wrap"><label>Ejemplares a registrar</label><input id="lib-ejemplares" type="number" min="1" max="100" value="1" /></div>
           <small style="grid-column:1/-1;color:var(--muted);">El código se genera automáticamente con los últimos 9 dígitos del ISBN.</small>
           <div style="display:flex; align-items:end; gap:8px;">
             <button type="submit">Guardar Libro</button>
@@ -192,6 +193,16 @@
       <!-- Subpestaña Catálogos -->
       <div id="biblio-catalogos" class="card hidden">
         <h3 style="margin-top:0;">Géneros y Editoriales</h3>
+        <div class="grid" style="margin-bottom:16px;">
+          <div style="display:flex; gap:8px; align-items:end;">
+            <div style="flex:1;"><label>Nuevo género</label><input id="cat-genero-nombre" placeholder="Ej: Novela gráfica" /></div>
+            <button type="button" onclick="crearCatalogo('genero')">Agregar género</button>
+          </div>
+          <div style="display:flex; gap:8px; align-items:end;">
+            <div style="flex:1;"><label>Nueva editorial</label><input id="cat-editorial-nombre" placeholder="Ej: Shueisha" /></div>
+            <button type="button" onclick="crearCatalogo('editorial')">Agregar editorial</button>
+          </div>
+        </div>
         <div class="grid">
           <div>
             <h4>Géneros</h4>
@@ -215,7 +226,7 @@
         <h3 style="margin-top:0;">Registrar / Editar Lector</h3>
         <form onsubmit="guardarLector(event)" class="grid" style="margin-bottom:16px;">
           <input type="hidden" id="lec-editando" value="0" />
-          <div><label>Documento</label><input id="lec-doc" type="number" min="1" required /></div>
+          <div><label>Documento</label><input id="lec-doc" type="text" inputmode="numeric" pattern="[0-9]{6,15}" maxlength="15" placeholder="Ej: 1000000001" required /></div>
           <div id="lec-usuario-wrap"><label>Usuario de acceso</label><input id="lec-usuario" required placeholder="Ej: lector002" /></div>
           <div><label>Nombre completo</label><input id="lec-nombre" required /></div>
           <div><label>Correo</label><input id="lec-correo" type="email" required /></div>
@@ -457,7 +468,7 @@
         <td>${esc(l.edicion)}</td>
         <td>${esc(l.genero)}</td>
         <td>${esc(l.editorial)}</td>
-        <td>${Number(l.ejemplares) === 0 ? '<span class="badge badge-warn">Sin ejemplares</span>' : Number(l.disponibles) > 0 ? `<span class="badge badge-ok">${l.disponibles}/${l.ejemplares}</span>` : `<span class="badge badge-warn">0/${l.ejemplares}</span>`}</td>
+        <td>${Number(l.ejemplares) === 0 ? '<span class="badge badge-warn">Sin ejemplares</span>' : Number(l.disponibles) > 0 ? `<span class="badge badge-ok">${l.disponibles} de ${l.ejemplares} disponibles</span>` : `<span class="badge badge-warn">Prestado (0 de ${l.ejemplares})</span>`}</td>
       </tr>
     `).join('');
   }
@@ -601,6 +612,7 @@
         <td>${badgeActivo(l.activo)}</td>
         <td>
           <button type="button" class="secondary sm" onclick="editarLibro(${l.codigo})">Editar</button>
+          <button type="button" class="secondary sm" onclick="agregarEjemplares(${l.codigo})">+ Ejemplares</button>
           ${inactivo
             ? `<button type="button" class="success sm" onclick="reactivarLibro(${l.codigo})">Reactivar</button>`
             : `<button type="button" class="danger sm" onclick="toggleLibro(${l.codigo})">Inactivar</button>`}
@@ -621,6 +633,7 @@
     document.getElementById('lib-editando').value = l.codigo;
     document.getElementById('lib-isbn').value = l.isbn || '';
     document.getElementById('lib-isbn').disabled = true;
+    document.getElementById('lib-ejemplares-wrap').style.display = 'none';
     document.getElementById('lib-titulo').value = l.titulo || '';
     document.getElementById('lib-edicion').value = l.edicion || '';
     document.getElementById('lib-genero').value =
@@ -634,6 +647,8 @@
   function limpiarFormLibro() {
     document.getElementById('lib-editando').value = '';
     document.getElementById('lib-isbn').disabled = false;
+    document.getElementById('lib-ejemplares-wrap').style.display = '';
+    document.getElementById('lib-ejemplares').value = 1;
     ['isbn', 'titulo', 'edicion', 'genero', 'editorial', 'autor']
       .forEach(id => { document.getElementById('lib-' + id).value = ''; });
   }
@@ -656,6 +671,7 @@
       autores: document.getElementById('lib-autor').value
         .split(',').map(a => a.trim()).filter(Boolean)
     };
+    if (!editando) body.ejemplares = Number(document.getElementById('lib-ejemplares').value) || 1;
     try {
       if (editando) {
         await api(`/libros/${codigo}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -666,6 +682,37 @@
       }
       limpiarFormLibro();
       cargarLibrosBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function agregarEjemplares(codigo) {
+    const l = LIBROS_BIBLIO_CACHE.find(item => String(item.codigo) === String(codigo));
+    const respuesta = prompt(`¿Cuántos ejemplares nuevos registrar para "${l ? l.titulo : codigo}"? (de 1 a 100)`, '1');
+    if (respuesta === null) return;
+    const cantidad = Number(respuesta);
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100) {
+      notify('Ingrese un número entero entre 1 y 100', true);
+      return;
+    }
+    try {
+      const res = await api(`/libros/${codigo}/ejemplares`, { method: 'POST', body: JSON.stringify({ cantidad }) });
+      notify(`Se registraron ${res.ejemplares.length} ejemplar(es): ${res.ejemplares.join(', ')}`);
+      cargarLibrosBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function crearCatalogo(tipo) {
+    const input = document.getElementById(tipo === 'editorial' ? 'cat-editorial-nombre' : 'cat-genero-nombre');
+    const nombre = input.value.trim();
+    if (nombre.length < 2) {
+      notify('El nombre debe tener al menos 2 caracteres', true);
+      return;
+    }
+    try {
+      await api(`/catalogos-libros/${tipo === 'editorial' ? 'editoriales' : 'generos'}`, { method: 'POST', body: JSON.stringify({ nombre }) });
+      input.value = '';
+      notify(tipo === 'editorial' ? 'Editorial registrada' : 'Género registrado');
+      cargarCatalogosBiblio();
     } catch (err) { notify(err.message, true); }
   }
 
