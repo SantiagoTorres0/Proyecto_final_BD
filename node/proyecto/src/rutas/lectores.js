@@ -108,7 +108,7 @@ rutasLectores.post('/lectores', requiere('bibliotecario'), async (req, res) => {
  *               nombre: { type: string }
  *               correo: { type: string }
  *               telefono: { type: string }
- *               activo: { type: boolean, description: "Solo se admite false" }
+ *               activo: { type: boolean, description: "true reactiva; false inactiva" }
  *     responses:
  *       200: { description: "Lector actualizado" }
  *       400: { description: "Datos no válidos o reactivación no soportada" }
@@ -131,9 +131,8 @@ rutasLectores.patch('/lectores/:documento', requiere('bibliotecario'), async (re
   if (telefono !== undefined && !soloDigitos(telefono, 7, 15)) {
     return res.status(400).json({ error: 'El teléfono debe tener entre 7 y 15 dígitos' });
   }
-  // La base solo sabe desactivar; reactivar no está disponible.
-  if (activo !== undefined && activo !== false) {
-    return res.status(400).json({ error: 'Solo se admite "activo": false; reactivar no está disponible' });
+  if (activo !== undefined && typeof activo !== 'boolean') {
+    return res.status(400).json({ error: 'activo debe ser true o false' });
   }
 
   if (nombre !== undefined || correo !== undefined || telefono !== undefined) {
@@ -152,7 +151,7 @@ rutasLectores.patch('/lectores/:documento', requiere('bibliotecario'), async (re
     }
   }
 
-  if (activo === false) {
+  if (activo !== undefined) {
     const { rows } = await req.db.query(
       'SELECT id_cuenta FROM biblioteca.lector WHERE documento = $1',
       [documento]
@@ -160,9 +159,13 @@ rutasLectores.patch('/lectores/:documento', requiere('bibliotecario'), async (re
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Lector no encontrado' });
     }
-    await req.db.query('SELECT biblioteca.desactivar_lector($1)', [documento]);
-    // Las sesiones abiertas de ese lector dejan de valer de inmediato.
-    purgarSesionesDe(rows[0].id_cuenta);
+    if (activo) {
+      await req.db.query('SELECT biblioteca.reactivar_lector($1)', [documento]);
+    } else {
+      await req.db.query('SELECT biblioteca.desactivar_lector($1)', [documento]);
+      // Las sesiones abiertas de ese lector dejan de valer de inmediato.
+      purgarSesionesDe(rows[0].id_cuenta);
+    }
   }
 
   const { rows } = await req.db.query(

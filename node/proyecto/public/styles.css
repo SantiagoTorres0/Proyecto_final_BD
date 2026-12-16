@@ -1,0 +1,161 @@
+/* Estilos de la interfaz (extraídos de index.html) */
+
+:root {
+  --bg: #D8D4BC;
+  --card: #ffffff;
+  --primary: #891A10;
+  --primary-hover: #B8210F;
+  --danger: #b91c1c;
+  --success: #0e5327;
+  --border: #d1d5db;
+  --text: #111827;
+  --muted: #6b7280;
+}
+* { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+header {
+  background: var(--primary); color: #fff; padding: 14px 24px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+header h1 { margin: 0; font-size: 1.2rem; }
+.container { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; padding: 20px; margin-bottom: 20px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+}
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+input, select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: 6px; font-size: 0.92rem;
+}
+button {
+  background: var(--primary); color: #fff; border: none; padding: 9px 14px;
+  border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
+}
+button:hover { background: var(--primary-hover); }
+button.secondary { background: #4b5563; }
+button.danger { background: var(--danger); }
+button.success { background: var(--success); }
+button.sm { padding: 5px 10px; font-size: 0.8rem; }
+.tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.tab { background: #e5e7eb; color: var(--text); }
+.tab.active { background: var(--primary); color: #fff; }
+table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
+th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+th { background: #f9fafb; }
+.badge {
+  padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+}
+.badge-ok { background: #dcfce7; color: #073719; }
+.badge-warn { background: #fee2e2; color: #991b1b; }
+.alert {
+  padding: 10px 14px; border-radius: 6px; margin-bottom: 16px;
+  font-size: 0.9rem; display: none;
+}
+.alert.show { display: block; }
+.alert.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; font-weight: 600; }
+.alert.err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+.hidden { display: none !important; }
+.quick-users { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+/* ===== Pantalla de inicio de sesión ===== */
+body.vista-login { background: #1f1a17; }
+body.vista-login header { display: none; }
+body.vista-login #alert {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+  z-index: 20; width: min(560px, 92vw);
+}
+
+.login-hero {
+  position: fixed; inset: 0; z-index: 5; overflow-y: auto;
+  background: #1f1a17;
+  display: flex; justify-content: center; align-items: flex-start;
+}
+/* Imagen de fondo desenfocada: el blur va solo en la imagen, no en el contenido. */
+.login-hero::before {
+  content: ''; position: fixed; inset: 0; z-index: -1;
+  background: url('media/campusLoginBg.jpg') center / cover no-repeat;
+  filter: blur(8px);
+  transform: scale(1.06); /* evita bordes claros en los extremos por el desenfoque */
+}
+.login-contenido { width: min(560px, 92vw); padding: 56px 0 32px; color: #fff; }
+.login-marca { display: flex; align-items: center; justify-content: center; gap: 24px; margin-bottom: 28px; }
+.login-logo { width: 110px; height: auto; flex-shrink: 0; }
+.login-titulos { text-align: left; }
+.marca-nombre { margin: 0; font-size: 2.3rem; font-weight: 600; line-height: 1.1; text-shadow: 0 2px 8px rgba(0,0,0,0.45); }
+.marca-slogan { margin: 8px 0 0; font-size: 1rem; opacity: 0.92; text-shadow: 0 1px 4px rgba(0,0,0,0.45); }
+
+.login-card { background: #fff; color: var(--text); border-radius: 3px; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,0.35); }
+.login-card-cabecera { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 22px 24px; }
+.login-card-cabecera h2 { margin: 0 0 8px; font-size: 1.35rem; font-weight: 500; }
+.login-card-cabecera p { margin: 0; color: var(--muted); font-size: 0.92rem; line-height: 1.5; }
+.login-icono { width: 44px; height: 44px; flex-shrink: 0; fill: #c4c4c4; }
+.login-form { background: #f3f4f6; padding: 22px 24px 24px; border-top: 1px solid var(--border); }
+.login-form input { background: #fff; margin-bottom: 14px; }
+.login-boton { width: 100%; padding: 12px; font-size: 1rem; }
+.login-pruebas { padding: 14px 24px 18px; border-top: 1px solid var(--border); }
+.login-pie { margin: 24px 0 0; text-align: center; font-size: 0.9rem; line-height: 1.5; text-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+.login-pie a { color: #ffd0cb; }
+
+@media (max-width: 600px) {
+  .login-marca { flex-direction: column; text-align: center; gap: 14px; }
+  .login-titulos { text-align: center; }
+  .marca-nombre { font-size: 1.8rem; }
+}
+
+/* ===== Cabecera de la aplicación (con logo) ===== */
+header {
+  min-height: 96px; padding: 14px 32px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+}
+.cabecera-marca { display: flex; align-items: center; gap: 20px; min-width: 0; }
+.cabecera-logo { height: 64px; width: auto; flex-shrink: 0; }
+header h1 { margin: 0; font-size: 1.5rem; font-weight: 600; line-height: 1.2; color: #fff; }
+@media (max-width: 760px) {
+  header { flex-direction: column; align-items: flex-start; padding: 12px 16px; }
+  header h1 { font-size: 1.1rem; }
+  .cabecera-logo { height: 48px; }
+}
+
+/* ===== Video de fondo por perfil ===== */
+.fondo-video {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; z-index: -1; pointer-events: none;
+  /* Borrosidad: disimula la pérdida de calidad al escalar el video a pantalla completa.
+     scale deja margen para el desplazamiento al hacer scroll. */
+  filter: blur(var(--fondo-blur, 8px));
+  transform: translate3d(0, var(--desplazamiento, 0%), 0) scale(1.16);
+}
+body.vista-login .fondo-video { display: none; }
+@media (prefers-reduced-motion: reduce) { .fondo-video { display: none; } }
+
+/* ===== Paleta Fireside: colores de tablas y hover ===== */
+:root {
+  --primary: #891A10;          /* rojo */
+  --primary-hover: #714236;    /* café */
+  --accent: #E76814;           /* naranja */
+  --accent-suave: #DC8236;     /* naranja claro */
+  --cafe: #714236;             /* café */
+  --beige: #D8D4BC;            /* beige */
+  --tabla-cabecera: #714236;
+  --tabla-fila-par: rgba(216, 212, 188, 0.35);
+  --tabla-borde: #D8D4BC;
+}
+
+/* Botones */
+button.secondary { background: var(--cafe); }
+button.secondary:hover { background: var(--primary); }
+button.danger:hover { background: var(--primary); }
+
+/* Pestañas */
+.tab { background: var(--beige); color: var(--text); }
+.tab:hover:not(.active) { background: var(--accent-suave); color: var(--text); }
+.tab.active:hover { background: var(--primary-hover); color: #fff; }
+
+/* Tablas */
+th { background: var(--tabla-cabecera); color: #fff; border-color: var(--tabla-borde); }
+td { border-color: var(--tabla-borde); }
+tbody tr:nth-child(even) td { background: var(--tabla-fila-par); }
+tbody tr:hover td { background: rgba(231, 104, 20, 0.15); }

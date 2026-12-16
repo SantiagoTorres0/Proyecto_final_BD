@@ -78,8 +78,8 @@ SELECT l.codigo,
        e.nombre AS editorial,
        COALESCE(array_agg(DISTINCT a.nombre)
          FILTER (WHERE a.id_autor IS NOT NULL), ARRAY[]::varchar[]) AS autores,
-       count(u.codigo_unit)::integer AS ejemplares,
-       count(u.codigo_unit) FILTER (WHERE vu.disponibilidad)::integer AS disponibles
+       count(DISTINCT u.codigo_unit)::integer AS ejemplares,
+       count(DISTINCT u.codigo_unit) FILTER (WHERE vu.disponibilidad)::integer AS disponibles
 FROM biblioteca.libro AS l
 JOIN biblioteca.genero AS g ON g.id_genero = l.id_genero
 JOIN biblioteca.editorial AS e ON e.id_editorial = l.id_editorial
@@ -375,6 +375,57 @@ BEGIN
    WHERE c.id_cuenta = v_id_cuenta;
 END
 $function$;
+
+-- Reactivar lector
+
+CREATE OR REPLACE FUNCTION biblioteca.reactivar_lector(p_documento bigint)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+DECLARE
+  v_id_cuenta integer;
+BEGIN
+  UPDATE biblioteca.lector AS l
+     SET activo = true
+   WHERE l.documento = p_documento
+  RETURNING l.id_cuenta INTO v_id_cuenta;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'El lector % no existe', p_documento USING ERRCODE = 'BP008';
+  END IF;
+
+  UPDATE biblioteca.cuenta_usuario AS c
+     SET activo = true
+   WHERE c.id_cuenta = v_id_cuenta;
+END
+$function$;
+
+ALTER FUNCTION biblioteca.reactivar_lector(bigint) OWNER TO biblioteca_fn_owner;
+REVOKE EXECUTE ON FUNCTION biblioteca.reactivar_lector(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION biblioteca.reactivar_lector(bigint) TO biblioteca_bibliotecario;
+
+CREATE OR REPLACE FUNCTION biblioteca.reactivar_cuenta_bibliotecario(p_id_cuenta integer)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = biblioteca, pg_temp
+AS $function$
+BEGIN
+  UPDATE biblioteca.cuenta_usuario AS c
+     SET activo = true
+   WHERE c.id_cuenta = p_id_cuenta
+     AND c.perfil = 'bibliotecario'::biblioteca.tipo_perfil;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'La cuenta % no es de bibliotecario', p_id_cuenta
+      USING ERRCODE = 'BP008';
+  END IF;
+END
+$function$;
+
+ALTER FUNCTION biblioteca.reactivar_cuenta_bibliotecario(integer) OWNER TO biblioteca_fn_owner;
+REVOKE EXECUTE ON FUNCTION biblioteca.reactivar_cuenta_bibliotecario(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION biblioteca.reactivar_cuenta_bibliotecario(integer) TO biblioteca_administrador;
 
 CREATE OR REPLACE FUNCTION biblioteca.editar_cuenta_bibliotecario(
   p_id_cuenta integer,

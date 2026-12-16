@@ -4,72 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sistema de Gestión de Biblioteca — Hito 6</title>
-  <style>
-    :root {
-      --bg: #D8D4BC;
-      --card: #ffffff;
-      --primary: #891A10;
-      --primary-hover: #B8210F;
-      --danger: #b91c1c;
-      --success: #0e5327;
-      --border: #d1d5db;
-      --text: #111827;
-      --muted: #6b7280;
-    }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); }
-    header {
-      background: var(--primary); color: #fff; padding: 14px 24px;
-      display: flex; justify-content: space-between; align-items: center;
-    }
-    header h1 { margin: 0; font-size: 1.2rem; }
-    .container { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
-    .card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 8px; padding: 20px; margin-bottom: 20px;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
-    }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
-    input, select {
-      width: 100%; padding: 8px 10px; border: 1px solid var(--border);
-      border-radius: 6px; font-size: 0.92rem;
-    }
-    button {
-      background: var(--primary); color: #fff; border: none; padding: 9px 14px;
-      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
-    }
-    button:hover { background: var(--primary-hover); }
-    button.secondary { background: #4b5563; }
-    button.danger { background: var(--danger); }
-    button.success { background: var(--success); }
-    button.sm { padding: 5px 10px; font-size: 0.8rem; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-    .tab { background: #e5e7eb; color: var(--text); }
-    .tab.active { background: var(--primary); color: #fff; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
-    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
-    th { background: #f9fafb; }
-    .badge {
-      padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
-    }
-    .badge-ok { background: #dcfce7; color: #073719; }
-    .badge-warn { background: #fee2e2; color: #991b1b; }
-    .alert {
-      padding: 10px 14px; border-radius: 6px; margin-bottom: 16px;
-      font-size: 0.9rem; display: none;
-    }
-    .alert.show { display: block; }
-    .alert.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; font-weight: 600; }
-    .alert.err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
-    .hidden { display: none !important; }
-    .quick-users { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  </style>
+  <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="vista-login">
+  <video id="fondo-video" class="fondo-video" muted loop playsinline preload="auto"></video>
 
 <header>
-  <h1>Sistema de Gestión de Biblioteca — Universidad del Valle</h1>
+  <div class="cabecera-marca">
+    <img class="cabecera-logo" src="media/logoBTTW.png" alt="Logo de la biblioteca">
+    <h1 id="titulo-app">Sistema de consulta de la biblioteca Andres Mauricio Robles</h1>
+  </div>
   <div id="user-bar" class="hidden">
     <span id="user-info" style="margin-right: 12px; font-size: 0.9rem;"></span>
     <button class="danger sm" onclick="logout()">Cerrar sesión</button>
@@ -80,30 +24,54 @@
   <div id="alert" class="alert"></div>
 
   <!-- VISTA LOGIN -->
-  <div id="login-view" class="card" style="max-width: 480px; margin: 40px auto;">
-    <h2 style="margin-top:0;">Iniciar sesión</h2>
-    <form onsubmit="login(event)">
-      <div style="margin-bottom:12px;">
-        <label>Usuario / Correo</label>
-        <input id="login-user" required placeholder="Ej: bib001" />
-      </div>
-      <div style="margin-bottom:16px;">
-        <label>Contraseña</label>
-        <input id="login-pass" type="password" required placeholder="biblioteca2026" />
-      </div>
-      <button type="submit" style="width:100%;">Entrar</button>
-    </form>
+  <!-- VISTA LOGIN -->
+  <section id="login-view" class="login-hero">
+    <div class="login-contenido">
 
-    <div style="margin-top:18px; border-top:1px solid var(--border); padding-top:12px;">
-      <small style="color:var(--muted);">Autocompletar usuarios de prueba (clave: <code>biblioteca2026</code>):</small>
-      <div class="quick-users">
-        <button type="button" class="secondary sm" onclick="fillUser('mariana.gomez@correo-ejemplo.edu.co')">Lector</button>
-        <button type="button" class="secondary sm" onclick="fillUser('bib001')">Bibliotecario</button>
-        <button type="button" class="secondary sm" onclick="fillUser('admin001')">Administrador</button>
-        <button type="button" class="secondary sm" onclick="fillUser('audit001')">Auditor</button>
+      <div class="login-marca">
+        <img class="login-logo" src="media/logoBTT.png" alt="Logo de la biblioteca">
+        <div class="login-titulos">
+          <h1 class="marca-nombre">BIBLIOTECA ANDRES MAURICIO ROBLES</h1>
+          <p class="marca-slogan">Obra maestra construida en papel</p>
+        </div>
       </div>
+
+      <div class="login-card">
+        <div class="login-card-cabecera">
+          <div>
+            <h2>Inicio de sesión</h2>
+            <p>Autentíquese con su usuario o correo y la contraseña que registro en la biblioteca.</p>
+          </div>
+          <svg class="login-icono" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill-rule="evenodd" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/>
+          </svg>
+        </div>
+
+        <form class="login-form" onsubmit="login(event)">
+          <label for="login-user">Usuario / Correo</label>
+          <input id="login-user" required placeholder="Código de usuario o correo" autocomplete="username" />
+          <label for="login-pass">Contraseña</label>
+          <input id="login-pass" type="password" required placeholder="Contraseña" autocomplete="current-password" />
+          <button type="submit" class="login-boton">Acceder</button>
+        </form>
+
+        <div class="login-pruebas">
+          <small style="color:var(--muted);">Usuarios de prueba (clave: <code>biblioteca2026</code>)</small>
+          <div class="quick-users">
+            <button type="button" class="secondary sm" onclick="fillUser('mariana.gomez@correo-ejemplo.edu.co')">Lector</button>
+            <button type="button" class="secondary sm" onclick="fillUser('bib001')">Bibliotecario</button>
+            <button type="button" class="secondary sm" onclick="fillUser('admin')">Administrador</button>
+            <button type="button" class="secondary sm" onclick="fillUser('auditor')">Auditor</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="login-pie">
+        Si tiene algún inconveniente, solicite su clave por correo electrónico a
+        <a href="mailto:biblioteca@ejemplo.edu.co">biblioteca@ejemplo.edu.co</a>.
+      </p>
     </div>
-  </div>
+  </section>
 
   <!-- VISTA APP PRINCIPAL -->
   <div id="app-view" class="hidden">
@@ -122,7 +90,7 @@
         </div>
         <table>
           <thead>
-            <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Autor(es)</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Estado</th></tr>
+            <tr><th>Código</th><th>ISBN</th><th>Título</th><th>Autor(es)</th><th>Edición</th><th>Género</th><th>Editorial</th><th>Disponibilidad</th></tr>
           </thead>
           <tbody id="tbody-catalogo-lector"></tbody>
         </table>
@@ -319,11 +287,18 @@
 <script>
   let TOKEN = '';
   let PERFIL = '';
+  const CONFIG_PERFIL = {
+    lector:        { video: 'bgVideo1.mp4', titulo: 'Sistema de consulta de la biblioteca Andres Mauricio Robles' },
+    bibliotecario: { video: 'bgVideo2.mp4', titulo: 'Sistema de gestion de la biblioteca Andres Mauricio Robles' },
+    administrador: { video: 'bgVideo3.mp4', titulo: 'Sistema de gestion de la biblioteca Andres Mauricio Robles' },
+    auditor:       { video: 'bgVideo4.mp4', titulo: 'Sistema de consulta de la biblioteca Andres Mauricio Robles' },
+  };
   let CATALOGO_CACHE = [];
   let LIBROS_BIBLIO_CACHE = [];
   let LIBROS_BIBLIO_FILTRO = 'activos';
   let CATALOGOS_BIBLIO_CACHE = { generos: [], editoriales: [] };
   let LECTORES_CACHE = [];
+  let CUENTAS_ADMIN_CACHE = [];
   let REPORTE_CACHE = [];
   let notifyTimer = null;
 
@@ -386,11 +361,17 @@
       });
       TOKEN = data.token;
       PERFIL = data.perfil;
+      document.body.className = 'vista-app vista-' + PERFIL;
+      const configPerfil = CONFIG_PERFIL[PERFIL] || CONFIG_PERFIL.lector;
+      document.getElementById('titulo-app').textContent = configPerfil.titulo;
+      const fondoVideo = document.getElementById('fondo-video');
+      fondoVideo.src = `media/${configPerfil.video}`;
+      fondoVideo.play().catch(() => {});
 
       document.getElementById('login-view').classList.add('hidden');
       document.getElementById('app-view').classList.remove('hidden');
       document.getElementById('user-bar').classList.remove('hidden');
-      document.getElementById('user-info').textContent = `${usuario} (${String(PERFIL).toUpperCase()})`;
+      document.getElementById('user-info').textContent = `${usuario} - ${String(PERFIL).toUpperCase()}`;
 
       ['lector', 'bibliotecario', 'administrador', 'auditor'].forEach(p => {
         document.getElementById('panel-' + p).classList.toggle('hidden', p !== PERFIL);
@@ -400,7 +381,6 @@
       showSub('lector', 'catalogo', document.querySelector('#panel-lector .tab'));
       showSub('biblio', 'mostrador', document.querySelector('#panel-bibliotecario .tab'));
 
-      if (PERFIL === 'lector') cargarCatalogoLector();
       if (PERFIL === 'bibliotecario') cargarOpcionesPrestamo();
       if (PERFIL === 'administrador') cargarCuentasAdmin();
       if (PERFIL === 'auditor') cargarReporte('top-libros', document.querySelector('#panel-auditor .tab'));
@@ -413,6 +393,11 @@
   function logout() {
     TOKEN = '';
     PERFIL = '';
+    document.body.className = 'vista-login';
+    const fondoVideo = document.getElementById('fondo-video');
+    fondoVideo.pause();
+    fondoVideo.removeAttribute('src');
+    fondoVideo.load();
     CATALOGO_CACHE = [];
     LIBROS_BIBLIO_CACHE = [];
     CATALOGOS_BIBLIO_CACHE = { generos: [], editoriales: [] };
@@ -437,6 +422,8 @@
       ? ['lector-catalogo', 'lector-historial']
       : ['biblio-mostrador', 'biblio-libros', 'biblio-catalogos', 'biblio-lectores'];
     panels.forEach(id => document.getElementById(id).classList.toggle('hidden', id !== `${prefix}-${name}`));
+    // Al entrar al catálogo se recarga, para mostrar la disponibilidad actual.
+    if (prefix === 'lector' && name === 'catalogo' && PERFIL === 'lector') cargarCatalogoLector();
   }
 
   /* ==================== LECTOR ==================== */
@@ -470,7 +457,7 @@
         <td>${esc(l.edicion)}</td>
         <td>${esc(l.genero)}</td>
         <td>${esc(l.editorial)}</td>
-        <td>${badgeActivo(l.activo)}</td>
+        <td>${Number(l.ejemplares) === 0 ? '<span class="badge badge-warn">Sin ejemplares</span>' : Number(l.disponibles) > 0 ? `<span class="badge badge-ok">${l.disponibles}/${l.ejemplares}</span>` : `<span class="badge badge-warn">0/${l.ejemplares}</span>`}</td>
       </tr>
     `).join('');
   }
@@ -615,7 +602,7 @@
         <td>
           <button type="button" class="secondary sm" onclick="editarLibro(${l.codigo})">Editar</button>
           ${inactivo
-            ? '<span class="badge badge-warn">Reactivación no disponible</span>'
+            ? `<button type="button" class="success sm" onclick="reactivarLibro(${l.codigo})">Reactivar</button>`
             : `<button type="button" class="danger sm" onclick="toggleLibro(${l.codigo})">Inactivar</button>`}
         </td>
       </tr>`;
@@ -682,9 +669,20 @@
     } catch (err) { notify(err.message, true); }
   }
 
+  async function reactivarLibro(codigo) {
+    const l = LIBROS_BIBLIO_CACHE.find(item => String(item.codigo) === String(codigo));
+    if (!l || l.activo !== false) return;
+    try {
+      await api(`/libros/${l.codigo}`, { method: 'PATCH', body: JSON.stringify({ activo: true }) });
+      notify('Libro reactivado');
+      cargarLibrosBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
   async function toggleLibro(codigo) {
     const l = LIBROS_BIBLIO_CACHE.find(item => String(item.codigo) === String(codigo));
     if (!l || l.activo === false) return;
+    if (!confirm(`¿Desactivar el libro "${l.titulo}" (código ${l.codigo})?\n\nNo podrá prestarse hasta que lo reactive.`)) return;
     try {
       await api(`/libros/${l.codigo}`, { method: 'PATCH', body: JSON.stringify({ activo: false }) });
       notify('Libro inactivado');
@@ -711,7 +709,7 @@
           <td>${badgeActivo(l.activo)}</td>
           <td>
             <button type="button" class="secondary sm" onclick="editarLector(${idx})">Editar</button>
-            ${l.activo === false ? '<span class="badge badge-warn">Reactivación no disponible</span>' : `<button type="button" class="danger sm" onclick="toggleLector(${idx})">Inactivar</button>`}
+            ${l.activo === false ? `<button type="button" class="success sm" onclick="reactivarLector(${idx})">Reactivar</button>` : `<button type="button" class="danger sm" onclick="toggleLector(${idx})">Inactivar</button>`}
           </td>
         </tr>
       `).join('');
@@ -779,9 +777,20 @@
   async function toggleLector(idx) {
     const l = LECTORES_CACHE[idx];
     if (!l || l.activo === false) return;
+    if (!confirm(`¿Desactivar al lector ${l.nombre} (documento ${l.documento})?\n\nNo podrá iniciar sesión ni pedir préstamos hasta que lo reactive.`)) return;
     try {
       await api(`/lectores/${l.documento}`, { method: 'PATCH', body: JSON.stringify({ activo: false }) });
       notify('Lector inactivado');
+      cargarLectoresBiblio();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function reactivarLector(idx) {
+    const l = LECTORES_CACHE[idx];
+    if (!l || l.activo !== false) return;
+    try {
+      await api(`/lectores/${l.documento}`, { method: 'PATCH', body: JSON.stringify({ activo: true }) });
+      notify('Lector reactivado');
       cargarLectoresBiblio();
     } catch (err) { notify(err.message, true); }
   }
@@ -791,6 +800,7 @@
     try {
       const res = await api('/cuentas');
       const lista = Array.isArray(res) ? res : (res.cuentas || res.datos || []);
+      CUENTAS_ADMIN_CACHE = lista;
       const tbody = document.getElementById('tbody-cuentas-admin');
       if (!lista.length) {
         tbody.innerHTML = '<tr><td colspan="6">No hay cuentas registradas</td></tr>';
@@ -806,7 +816,7 @@
           <td>
             ${c.activo
               ? `<button type="button" class="danger sm" onclick="toggleCuenta(${Number(c.id_cuenta)})">Desactivar</button>`
-              : '<span class="badge badge-warn">Reactivación no disponible</span>'}
+              : `<button type="button" class="success sm" onclick="reactivarCuenta(${Number(c.id_cuenta)})">Reactivar</button>`}
           </td>
         </tr>
       `).join('');
@@ -832,9 +842,20 @@
   }
 
   async function toggleCuenta(id) {
+    const c = CUENTAS_ADMIN_CACHE.find(item => Number(item.id_cuenta) === Number(id));
+    const etiqueta = c ? `${c.nombre} (usuario ${c.login_nombre || c.usuario})` : `la cuenta ${id}`;
+    if (!confirm(`¿Desactivar la cuenta de bibliotecario ${etiqueta}?\n\nEsa persona no podrá iniciar sesión hasta que la reactive.`)) return;
     try {
       await api(`/cuentas/${id}`, { method: 'PATCH', body: JSON.stringify({ activa: false }) });
       notify('Cuenta desactivada');
+      cargarCuentasAdmin();
+    } catch (err) { notify(err.message, true); }
+  }
+
+  async function reactivarCuenta(id) {
+    try {
+      await api(`/cuentas/${id}`, { method: 'PATCH', body: JSON.stringify({ activa: true }) });
+      notify('Cuenta reactivada');
       cargarCuentasAdmin();
     } catch (err) { notify(err.message, true); }
   }
@@ -882,6 +903,15 @@
     const f = REPORTE_CACHE[idx] || {};
     notify(`Aviso simulado registrado para ${f.nombre_lector || f.correo || 'el lector'}`);
   }
+  /* ==================== FONDO CON MOVIMIENTO AL HACER SCROLL ==================== */
+  function actualizarParallax() {
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    const progreso = maxScroll > 0 ? Math.min(window.scrollY / maxScroll, 1) : 0;
+    // El video se desplaza hasta un 8 % de la altura de la pantalla; con scale(1.16) siempre la cubre.
+    document.documentElement.style.setProperty('--desplazamiento', (-progreso * 8).toFixed(2) + '%');
+  }
+  window.addEventListener('scroll', () => requestAnimationFrame(actualizarParallax), { passive: true });
+  window.addEventListener('resize', () => requestAnimationFrame(actualizarParallax));
 </script>
 </body>
 </html>

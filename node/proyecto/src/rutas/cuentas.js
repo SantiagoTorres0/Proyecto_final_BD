@@ -85,10 +85,10 @@ rutasCuentas.post('/cuentas', requiere('administrador'), async (req, res) => {
  *             properties:
  *               usuario: { type: string }
  *               nombre: { type: string }
- *               activa: { type: boolean, description: "Solo se admite false" }
+ *               activa: { type: boolean, description: "true reactiva; false inactiva" }
  *     responses:
  *       200: { description: "Cuenta actualizada" }
- *       400: { description: "Datos no válidos o reactivación no soportada" }
+ *       400: { description: "Datos no válidos" }
  *       404: { description: "Cuenta de bibliotecario no encontrada" }
  *       409: { description: "Nombre de usuario duplicado" }
  */
@@ -105,9 +105,8 @@ rutasCuentas.patch('/cuentas/:id', requiere('administrador'), async (req, res) =
   if ((usuario !== undefined && !texto(usuario)) || (nombre !== undefined && !texto(nombre))) {
     return res.status(400).json({ error: 'usuario y nombre no pueden estar vacíos' });
   }
-  // La base solo sabe desactivar; reactivar requiere una función nueva.
-  if (activa !== undefined && activa !== false) {
-    return res.status(400).json({ error: 'Solo se admite "activa": false; reactivar no está disponible' });
+  if (activa !== undefined && typeof activa !== 'boolean') {
+    return res.status(400).json({ error: 'activa debe ser true o false' });
   }
 
   if (usuario !== undefined || nombre !== undefined) {
@@ -116,10 +115,14 @@ rutasCuentas.patch('/cuentas/:id', requiere('administrador'), async (req, res) =
       [id, usuario ?? null, nombre ?? null]
     );
   }
-  if (activa === false) {
-    await req.db.query('SELECT biblioteca.desactivar_cuenta_bibliotecario($1)', [id]);
-    // Las sesiones abiertas de esa cuenta dejan de valer de inmediato.
-    purgarSesionesDe(id);
+  if (activa !== undefined) {
+    if (activa) {
+      await req.db.query('SELECT biblioteca.reactivar_cuenta_bibliotecario($1)', [id]);
+    } else {
+      await req.db.query('SELECT biblioteca.desactivar_cuenta_bibliotecario($1)', [id]);
+      // Las sesiones abiertas de esa cuenta dejan de valer de inmediato.
+      purgarSesionesDe(id);
+    }
   }
 
   const { rows } = await req.db.query(

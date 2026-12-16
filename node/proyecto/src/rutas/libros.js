@@ -206,7 +206,7 @@ rutasLibros.post('/libros', requiere('bibliotecario'), async (req, res) => {
  *               edicion: { type: string }
  *               id_genero: { type: integer }
  *               id_editorial: { type: integer }
- *               activo: { type: boolean, description: "Solo se admite false" }
+ *               activo: { type: boolean, description: "true reactiva; false inactiva" }
  *     responses:
  *       200: { description: "Libro actualizado" }
  *       400: { description: "Datos no válidos o reactivación no soportada" }
@@ -227,8 +227,8 @@ rutasLibros.patch('/libros/:codigo', requiere('bibliotecario'), async (req, res)
       || (id_editorial !== undefined && !Number.isInteger(id_editorial))) {
     return res.status(400).json({ error: 'id_genero e id_editorial deben ser enteros' });
   }
-  if (activo !== undefined && activo !== false) {
-    return res.status(400).json({ error: 'Solo se admite "activo": false; reactivar no está disponible' });
+  if (activo !== undefined && typeof activo !== 'boolean') {
+    return res.status(400).json({ error: 'activo debe ser true o false' });
   }
   if (autores !== undefined && (!Array.isArray(autores) || autores.length === 0
       || autores.some((autor) => typeof autor !== 'string' || !texto(autor)))) {
